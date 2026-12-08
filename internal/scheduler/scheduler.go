@@ -125,18 +125,27 @@ func (s *Scheduler) RunNow(ctx context.Context, task store.ScheduledTask) error 
 }
 
 func (s *Scheduler) submit(ctx context.Context, task store.ScheduledTask) error {
-	ext := fmt.Sprintf("cron_%s_%d", task.ID, time.Now().UnixNano())
-	s.engine.SetIdentity("cron:"+task.ChatID+":scheduler", "定时任务", task.Name)
+	now := time.Now()
+	ext := fmt.Sprintf("cron_%s_%d", task.ID, now.UnixNano())
+	// 每次触发用「任务 + 日期」作为会话键。
+	//
+	// @remarks 定时任务是周期性的独立作业，不该共享上下文：若沿用固定的
+	// cron:<chat>:scheduler 键，昨天的整轮工具结果会带进今天，输入 token 逐日累积
+	// （实测第 2 天已 33 万 token），很快撞上 PI_TIMEOUT_SECONDS。按天分键后
+	// 每次都是干净上下文；同一天内重跑（手动触发）仍复用，便于对照。
+	conv := fmt.Sprintf("cron:%s:%s:%s", task.ID, task.ChatID, now.Format("2006-01-02"))
+	s.engine.SetIdentity(conv, "定时任务", task.Name)
 	_, err := s.engine.Submit(ctx, channel.Inbound{
-		Channel:    "cron",
-		Tenant:     "cron",
-		ExternalID: ext,
-		SentAt:     time.Now(),
-		Sender:     channel.Sender{OpenID: "scheduler", Name: "定时任务"},
-		Chat:       channel.Chat{ID: task.ChatID, Kind: "group"},
-		Text:       task.Prompt,
-		MsgType:    "text",
-		NoReply:    true,
+		Channel:         "cron",
+		Tenant:          "cron",
+		ExternalID:      ext,
+		SentAt:          now,
+		Sender:          channel.Sender{OpenID: "scheduler", Name: "定时任务"},
+		Chat:            channel.Chat{ID: task.ChatID, Kind: "group"},
+		Text:            task.Prompt,
+		MsgType:         "text",
+		NoReply:         true,
+		ConversationKey: conv,
 	})
 	return err
 }

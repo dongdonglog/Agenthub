@@ -186,3 +186,34 @@ func TestDingtalkChannelRequiresCredentials(t *testing.T) {
 		t.Fatalf("合法配置不应报错: %v", err)
 	}
 }
+
+// TestBusinessTimezoneValidated 守住跨天换代的时区不能乱填。
+//
+// @remarks 非法时区会让 Engine.localDay 退回 UTC，换代点错位 8 小时，
+// 这类问题在线上只表现为「上下文又变大了」，很难反查到配置。
+func TestBusinessTimezoneValidated(t *testing.T) {
+	load := func() *config.Config {
+		cfg, err := config.Load("")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		return cfg
+	}
+
+	cfg := load()
+	if got := cfg.BusinessTimezone; got != "Asia/Shanghai" {
+		t.Fatalf("默认业务时区 = %q，期望 Asia/Shanghai", got)
+	}
+
+	cfg = load()
+	cfg.BusinessTimezone = "Not/AZone"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("非法 business_timezone 应报错")
+	}
+
+	cfg = load()
+	cfg.BusinessTimezone = ""
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("空时区应合法（回落到 Asia/Shanghai）: %v", err)
+	}
+}

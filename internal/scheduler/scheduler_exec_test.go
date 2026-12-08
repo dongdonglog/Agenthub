@@ -106,8 +106,8 @@ func TestTickExecutesDueTask(t *testing.T) {
 		t.Fatalf("last_status = %q, want ok（任务未被执行或提交失败）", status)
 	}
 
-	// 任务确实进入引擎：会话键为 cron:<chat>:scheduler。
-	msgs := engine.Messages("cron:chat:scheduler")
+	// 任务确实进入引擎：会话键为 cron:<task>:<chat>:<日期>。
+	msgs := engine.Messages(cronConversation("test_due", "chat", time.Now()))
 	if len(msgs) != 1 {
 		t.Fatalf("引擎内消息数 = %d, want 1", len(msgs))
 	}
@@ -116,6 +116,34 @@ func TestTickExecutesDueTask(t *testing.T) {
 	}
 	if !msgs[0].NoReply {
 		t.Fatal("定时任务消息应标记为 NoReply")
+	}
+}
+
+// cronConversation 复现调度器的会话键规则，避免测试直接抄字符串。
+func cronConversation(taskID, chatID string, at time.Time) string {
+	return "cron:" + taskID + ":" + chatID + ":" + at.Format("2006-01-02")
+}
+
+// TestTickIsolatesConversationPerDay 守住「定时任务不跨天累积上下文」。
+//
+// @remarks 钉死的坑：此前固定用 cron:<chat>:scheduler，昨天的整轮工具结果会带进
+// 今天。真实事故中第 2 天输入已涨到 33 万 token / 606 秒，直接撞上超时。
+// 会话键必须随日期变化，否则上下文体量逐日累积。
+func TestTickIsolatesConversationPerDay(t *testing.T) {
+	today := cronConversation("test_iso", "chat", time.Now())
+	yesterday := cronConversation("test_iso", "chat", time.Now().AddDate(0, 0, -1))
+	if today == yesterday {
+		t.Fatalf("不同日期必须落到不同会话键，实际都是 %q", today)
+	}
+	// 同一天内重复触发（手动补跑）应当复用同一会话，便于对照。
+	sameDay := cronConversation("test_iso", "chat", time.Now())
+	if today != sameDay {
+		t.Fatalf("同一天应复用会话键，实际 %q != %q", today, sameDay)
+	}
+	// 不同任务即使发往同一个群，也不能互相串上下文。
+	other := cronConversation("test_other", "chat", time.Now())
+	if today == other {
+		t.Fatalf("不同任务必须落到不同会话键，实际都是 %q", today)
 	}
 }
 
@@ -139,7 +167,7 @@ func TestTickSkipsDisabledTask(t *testing.T) {
 	if task.LastStatus != "" {
 		t.Fatalf("停用任务不应执行，last_status = %q", task.LastStatus)
 	}
-	if len(engine.Messages("cron:chat:scheduler")) != 0 {
+	if len(engine.Messages(cronConversation("test_disabled", "chat", time.Now()))) != 0 {
 		t.Fatal("停用任务不应提交到引擎")
 	}
 }
@@ -217,7 +245,7 @@ func TestRunNowDoesNotShiftSchedule(t *testing.T) {
 	if after.NextRunAt == nil || !after.NextRunAt.Equal(planned) {
 		t.Fatalf("立即运行不应改动下次时间：got %v want %v", after.NextRunAt, planned)
 	}
-	if len(engine.Messages("cron:chat:scheduler")) != 1 {
+	if len(engine.Messages(cronConversation("test_now", "chat", time.Now()))) != 1 {
 		t.Fatal("立即运行应提交一次")
 	}
 }

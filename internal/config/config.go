@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -46,17 +47,22 @@ type Config struct {
 	// DeliveryLeaseSeconds 是投递领取租约，应大于单次通道调用可能耗时。
 	DeliveryLeaseSeconds int `yaml:"delivery_lease_seconds"`
 	// OutboundQPS 是跨会话共享的出站消息速率；0 表示不限。
-	OutboundQPS   int                 `yaml:"outbound_qps"`
-	Webhook       WebhookConfig       `yaml:"webhook"`
-	Feishu        FeishuConfig        `yaml:"feishu"`
-	Dingtalk      DingtalkConfig      `yaml:"dingtalk"`
-	Pi            PiConfig            `yaml:"pi"`
-	Agent         AgentConfig         `yaml:"agent"`
-	AIOps         AIOpsConfig         `yaml:"aiops"`
-	HA            HAConfig            `yaml:"ha"`
-	Support       SupportConfig       `yaml:"support"`
-	Observability ObservabilityConfig `yaml:"observability"`
-	Log           LogConfig           `yaml:"log"`
+	OutboundQPS int `yaml:"outbound_qps"`
+	// BusinessTimezone 是跨天自动换代使用的业务时区，空表示 Asia/Shanghai。
+	//
+	// @remarks 容器默认 UTC，若直接按 UTC 切天，北京时间 08:00 前的消息
+	// 仍算「昨天」，pi 会话文件会继续追加前一天的工具结果。
+	BusinessTimezone string              `yaml:"business_timezone"`
+	Webhook          WebhookConfig       `yaml:"webhook"`
+	Feishu           FeishuConfig        `yaml:"feishu"`
+	Dingtalk         DingtalkConfig      `yaml:"dingtalk"`
+	Pi               PiConfig            `yaml:"pi"`
+	Agent            AgentConfig         `yaml:"agent"`
+	AIOps            AIOpsConfig         `yaml:"aiops"`
+	HA               HAConfig            `yaml:"ha"`
+	Support          SupportConfig       `yaml:"support"`
+	Observability    ObservabilityConfig `yaml:"observability"`
+	Log              LogConfig           `yaml:"log"`
 }
 
 // AIOpsConfig 是 Prometheus Alertmanager 告警接入配置。
@@ -270,6 +276,7 @@ func defaults() Config {
 		QueueTTLSeconds:      6 * 3600,
 		DeliveryLeaseSeconds: 120,
 		OutboundQPS:          0,
+		BusinessTimezone:     "Asia/Shanghai",
 		Webhook:              WebhookConfig{Addr: "127.0.0.1:8789"},
 		Feishu: FeishuConfig{
 			Transport:      "websocket",
@@ -314,6 +321,7 @@ func applyEnv(cfg *Config) {
 	setInt(&cfg.QueueTTLSeconds, "AGENTHUB_QUEUE_TTL_SECONDS")
 	setInt(&cfg.DeliveryLeaseSeconds, "AGENTHUB_DELIVERY_LEASE_SECONDS")
 	setInt(&cfg.OutboundQPS, "AGENTHUB_OUTBOUND_QPS")
+	setStr(&cfg.BusinessTimezone, "AGENTHUB_BUSINESS_TIMEZONE")
 	setStr(&cfg.Webhook.Addr, "AGENTHUB_WEBHOOK_ADDR")
 	setStr(&cfg.Feishu.Transport, "FEISHU_TRANSPORT")
 	setStr(&cfg.Feishu.Domain, "FEISHU_DOMAIN")
@@ -466,6 +474,11 @@ func (c *Config) Validate() error {
 	}
 	if c.OutboundQPS < 0 {
 		return errors.New("outbound_qps 不能为负数")
+	}
+	if c.BusinessTimezone != "" {
+		if _, err := time.LoadLocation(c.BusinessTimezone); err != nil {
+			return fmt.Errorf("business_timezone 不是合法时区: %s", c.BusinessTimezone)
+		}
 	}
 	if c.Storage.ArtifactMaxBytes < 0 || c.Storage.ArtifactMaxCount < 0 || c.Storage.ArtifactMaxTotal < 0 {
 		return errors.New("artifact 大小与数量上限不能为负数")

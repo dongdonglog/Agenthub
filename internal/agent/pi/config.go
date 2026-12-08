@@ -31,6 +31,15 @@ type AgentConfig struct {
 	ContextWindow  int
 	MaxTokens      int
 	SupportsImages bool
+	// CompactionReserveTokens 是 pi 自动压缩前的预留 token 数。
+	//
+	// @remarks pi 的压缩条件是 contextTokens > contextWindow - reserveTokens。
+	// 默认 reserve 16384，配 128000 的窗口意味着要涨到 111,616 才开始压缩——
+	// 实测每次运行都在 10~11 万 token 上跑，每轮都是全量上下文。
+	// 调大 reserve 让压缩更早发生，把单轮上下文压下来。
+	CompactionReserveTokens int
+	// CompactionKeepRecentTokens 是压缩时保留的最近 token 数。
+	CompactionKeepRecentTokens int
 }
 
 // MCPServerConfig 是一个 MCP stdio/http server 配置。
@@ -114,7 +123,12 @@ func PrepareAgentDir(cfg AgentConfig) error {
 				continue
 			}
 			seen[id] = true
-			models = append(models, modelConfig{ID: id})
+			model := modelConfig{ID: id}
+			// 视觉模型必须显式声明 image 输入，否则 pi 会把图片从请求里丢掉。
+			if id == cfg.Vision && cfg.SupportsImages {
+				model.Input = []string{"text", "image"}
+			}
+			models = append(models, model)
 		}
 		if len(models) > 0 {
 			file := modelsFile{
@@ -144,6 +158,13 @@ func PrepareAgentDir(cfg AgentConfig) error {
 		if err := writeMCPConfig(filepath.Join(cfg.Dir, "mcp.json"), servers); err != nil {
 			return err
 		}
+	}
+
+	// 压缩阈值必须显式写下来，否则 pi 用默认 reserveTokens=16384：
+	// 128000 的窗口要涨到 111,616 token 才压缩，而单次运行通常停在 10~11 万，
+	// 于是每轮都带着接近满窗的上下文重算，输出 token 与耗时一起失控。
+	if err := writeCompactionSettings(cfg); err != nil {
+		return err
 	}
 
 	if cfg.SystemPrompt != "" {
@@ -181,6 +202,32 @@ func SystemPrompt() string {
 - 需要多条回复时，用单独一行 ---SPLIT--- 分隔。
 - 附件在 attachments/ 下，只读；需要交付的文件写入 outbox/。
 - 回答尽量简短；长内容用 Markdown 列表或表格。
+
+## 排查节奏（单次运行有时限，超时会被强制中止）
+
+一次运行最多 10 分钟。真实数据：一次失败运行的 40 次工具调用全花在反复查询
+同一个 ConfigMap（7 次）和翻 scheduler 日志（8 次）上，41 轮模型思考吃掉 560 秒，
+直到被中止仍未下结论。**超时的主因几乎总是「反复自我推翻」，不是工具慢。**
+
+- **先消歧再动手**：指代不明确（"184"、"那台机器"、"这个任务"）时，
+  先用一次最省的查询确认对象（如 「kubectl get nodes | grep 184」），
+  仍不确定就直接问，不要靠猜试探多个可能。
+- **禁止全量导出后本地过滤**：不要用 「kubectl get pods -A -o json」、
+  「get events -A -o json」、「get nodes -o json」 这类整集群 JSON 再交给 python 过滤——
+  输出极大会占满上下文并显著拖慢后续每一轮。改用：
+  「-o custom-columns」、「--field-selector」、「-l <label>」、「--no-headers」 + 「awk」，
+  或先 count 再精确取对象。
+- **先窄后宽**：从具体命名空间/单节点/单 Pod 开始，确认方向后再扩大范围。
+- **同一查询不许重复**：同一个对象（ConfigMap、Pod、日志）只查一次就该拿到答案。
+  换参数（如把 --since 从 2h 改 24h）重查同一份数据不算新证据。
+- **两次无新信息即下结论**：连续 2 次查询得不到新事实，就停止探索、直接输出结论，
+  并写明「已确认 X，未确认 Y」。**「我还没确定全部原因」是合法且被鼓励的输出**——
+  给出 60% 的结论远好于超时后给 0%。
+- **不要反复推翻自己**：一旦发现某条证据支持某个解释，除非出现**直接的反证**，
+  否则就采用它并继续。不要在「A 还是 B」之间来回猜测——两个都写上，
+  标注倾向哪个、还缺什么证据，然后结束。
+- **接近时限时先交付**：若已消耗约 1/2 的时间预算，立即用已知证据给出结论，
+  不要继续探索到被中止。
 `
 }
 
@@ -193,6 +240,50 @@ type mcpServerFile struct {
 
 type mcpFile struct {
 	MCPServers map[string]mcpServerFile `json:"mcpServers"`
+}
+
+// piSettings 只声明我们需要覆盖的字段；其余沿用 pi 的默认值。
+type piSettings struct {
+	Compaction compactionSettings `json:"compaction"`
+}
+
+type compactionSettings struct {
+	Enabled          bool `json:"enabled"`
+	ReserveTokens    int  `json:"reserveTokens"`
+	KeepRecentTokens int  `json:"keepRecentTokens"`
+}
+
+// writeCompactionSettings 生成 settings.json，把自动压缩提前触发。
+//
+// @remarks 不动 pi 的默认值就等于接受「涨到 11 万 token 才压缩」。
+// 预留越大压缩越早，单轮上下文越小、每轮越快；但预留过大会压缩过于频繁，
+// 反而丢掉有用的中间结论。默认取 contextWindow 的 45% 作为预留。
+func writeCompactionSettings(cfg AgentConfig) error {
+	window := cfg.ContextWindow
+	if window <= 0 {
+		window = 128000
+	}
+	reserve := cfg.CompactionReserveTokens
+	if reserve <= 0 {
+		// 128000 窗口 → 约 57,600，压缩阈值降到 ~70,400。
+		// 实测那次超时跑到 108,800 token，新阈值能提前一半触发。
+		reserve = window * 45 / 100
+	}
+	if reserve >= window {
+		return fmt.Errorf("compaction reserveTokens 必须小于 contextWindow")
+	}
+	keep := cfg.CompactionKeepRecentTokens
+	if keep <= 0 {
+		keep = 20000
+	}
+	file := piSettings{Compaction: compactionSettings{
+		Enabled: true, ReserveTokens: reserve, KeepRecentTokens: keep,
+	}}
+	raw, err := json.MarshalIndent(file, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(cfg.Dir, "settings.json"), raw, 0o600)
 }
 
 // writeMCPConfig 把管理台的 MCP 配置转换为 pi 的 mcp.json。

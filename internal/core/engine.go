@@ -29,30 +29,34 @@ type Engine struct {
 	log   *slog.Logger
 	now   func() time.Time
 
-	messages     map[string]*Message
-	order        map[string][]string
-	dedupe       map[string]string
-	runs         map[string]*Run
-	runOrder     []string
-	active       map[string]string
-	cancels      map[string]context.CancelFunc
-	deliveries   map[string]*Delivery
-	sent         map[string]bool
-	seq          map[string]int64
-	runSeq       int64
-	journal      Journal
-	presenter    Presenter
-	metrics      Metrics
-	generations  map[string]int
-	profiles     map[string]ProfileSelection
-	profileSrc   func() ProfileSelection
-	identities   map[string]Identity
-	priority     map[string]int
-	rounds       map[string]int
-	genCleaner   func(conv string, generation int)
-	events       map[string][]RunEvent
-	artifacts    map[string]*Artifact
-	artifactDir  string
+	messages    map[string]*Message
+	order       map[string][]string
+	dedupe      map[string]string
+	runs        map[string]*Run
+	runOrder    []string
+	active      map[string]string
+	cancels     map[string]context.CancelFunc
+	deliveries  map[string]*Delivery
+	sent        map[string]bool
+	seq         map[string]int64
+	runSeq      int64
+	journal     Journal
+	presenter   Presenter
+	metrics     Metrics
+	generations map[string]int
+	// lastActive 记录会话最后一次活跃的日期（YYYY-MM-DD），用于跨天自动换代。
+	lastActive  map[string]string
+	profiles    map[string]ProfileSelection
+	profileSrc  func() ProfileSelection
+	identities  map[string]Identity
+	priority    map[string]int
+	rounds      map[string]int
+	genCleaner  func(conv string, generation int)
+	events      map[string][]RunEvent
+	artifacts   map[string]*Artifact
+	artifactDir string
+	// bizTimezone 是跨天换代使用的业务时区，空表示 Asia/Shanghai。
+	bizTimezone  string
 	reportSink   func(ctx context.Context, caseID string, raw []byte) error
 	approvalSink func(ctx context.Context, caseID string, raw json.RawMessage) error
 	// artifactMaxBytes / artifactMaxCount / artifactMaxTotal 限制单次产物交付。
@@ -115,6 +119,7 @@ func New(a agent.Agent, ch channel.Channel, log *slog.Logger) *Engine {
 		cancels:            make(map[string]context.CancelFunc),
 		deliveries:         make(map[string]*Delivery),
 		generations:        make(map[string]int),
+		lastActive:         make(map[string]string),
 		profiles:           make(map[string]ProfileSelection),
 		identities:         make(map[string]Identity),
 		priority:           make(map[string]int),
@@ -212,6 +217,23 @@ func (e *Engine) PriorityOf(conv string) (int, bool) {
 	return p, ok
 }
 
+// localDay 把时刻折算成业务时区的日期字符串。
+//
+// @remarks 容器默认跑 UTC，用户在北京时间：直接按 UTC 切天会让北京时间
+// 早上 8 点前的消息仍算「昨天」，换代点错位一整天。业务时区可由
+// AGENTHUB_BUSINESS_TIMEZONE 指定（默认 Asia/Shanghai），非法时区退回 UTC。
+func (e *Engine) localDay(at time.Time) string {
+	name := e.bizTimezone
+	if name == "" {
+		name = "Asia/Shanghai"
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return at.UTC().Format("2006-01-02")
+	}
+	return at.In(loc).Format("2006-01-02")
+}
+
 // SetNow 替换时钟，供测试使用。
 func (e *Engine) SetNow(fn func() time.Time) {
 	e.mu.Lock()
@@ -232,6 +254,16 @@ func (e *Engine) SetReportSink(fn func(ctx context.Context, caseID string, raw [
 // 执行仍由审批通过后的受控路径完成。
 func (e *Engine) SetApprovalSink(fn func(ctx context.Context, caseID string, raw json.RawMessage) error) {
 	e.approvalSink = fn
+}
+
+// SetBusinessTimezone 指定跨天换代使用的时区，空值表示 Asia/Shanghai。
+//
+// @remarks 必须以业务时区切天，否则容器跑 UTC、用户在北京时间时，
+// 换代点会错位到北京时间 08:00。
+func (e *Engine) SetBusinessTimezone(name string) {
+	e.mu.Lock()
+	e.bizTimezone = name
+	e.mu.Unlock()
 }
 
 // SetConcurrency 限制跨会话并发运行数；n <= 0 表示不限制。
@@ -438,6 +470,8 @@ func (e *Engine) Submit(ctx context.Context, in channel.Inbound) (bool, error) {
 	}
 	dedupeKey := conv + "|" + in.ExternalID
 
+	e.rolloverGeneration(conv)
+
 	e.mu.Lock()
 	if _, ok := e.dedupe[dedupeKey]; ok {
 		e.mu.Unlock()
@@ -498,6 +532,34 @@ func (e *Engine) Submit(ctx context.Context, in channel.Inbound) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// rolloverGeneration 在会话跨天时自动开启新会话代。
+// @remarks 为什么要按天换代：pi 的会话文件是跨天追加的，一个用了三天的会话
+// 会把前几天的整轮工具结果带进今天（实测涨到 108,800 token，每次提问都先付这份
+// 上下文）。Go 侧的 history 也按代过滤，换代同时切断两侧的历史注入。
+// 只按「上次活跃日期」判断：同一天内的追问保持同一会话，跨天第一条消息换代。
+func (e *Engine) rolloverGeneration(conv string) {
+	today := e.localDay(e.now())
+
+	e.mu.Lock()
+	last := e.lastActive[conv]
+	e.lastActive[conv] = today
+	rolled := last != "" && last != today
+	if rolled {
+		e.generations[conv] = e.generationLocked(conv) + 1
+	}
+	gen := e.generationLocked(conv)
+	e.mu.Unlock()
+
+	if !rolled || e.journal == nil {
+		return
+	}
+	if err := e.journal.SaveGeneration(context.Background(), conv, gen); err != nil {
+		e.log.Error("persist generation failed", "error", err, "conversation", conv)
+	}
+	e.log.Info("conversation rolled over to new generation",
+		"conversation", conv, "last_active", last, "generation", gen)
 }
 
 func (e *Engine) dropMessage(conv, dedupeKey, id string) {

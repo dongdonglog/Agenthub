@@ -50,6 +50,12 @@ func main() {
 			emit(map[string]any{"type": "agent_settled", "aborted": false})
 		case "hang":
 			time.Sleep(30 * time.Second)
+		case "hang_with_tools":
+			// 先报几次工具调用再挂起：用来断言超时文案里的工具调用计数。
+			for i := 0; i < 3; i++ {
+				emit(map[string]any{"type": "tool_execution_start", "toolName": "bash"})
+			}
+			time.Sleep(30 * time.Second)
 		}
 	}
 }

@@ -2,6 +2,7 @@ package pi
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -164,6 +165,48 @@ func TestRuntimeTimeout(t *testing.T) {
 	}
 	if time.Since(start) > 10*time.Second {
 		t.Fatalf("中止耗时过长: %s", time.Since(start))
+	}
+	// 超时和人工停止都会走 errAborted，用户只能靠文本区分，所以文案必须带「超时」。
+	if !errors.Is(err, errAborted) {
+		t.Fatalf("应包装 errAborted，实际 %v", err)
+	}
+	if !strings.Contains(err.Error(), "超过") || strings.Contains(err.Error(), "收到停止指令") {
+		t.Fatalf("超时文案不正确: %v", err)
+	}
+	if !strings.Contains(err.Error(), "300ms") {
+		t.Fatalf("超时文案应写明时限: %v", err)
+	}
+}
+
+// 超时文案要能反映「已经跑了多少工具」，帮助判断是探索过久还是卡死。
+func TestRuntimeTimeoutReportsToolCalls(t *testing.T) {
+	rt, _, _ := newTestRuntime(t, "hang_with_tools", 400*time.Millisecond)
+	_, err := rt.Run(context.Background(), input("feishu:chat:tools"))
+	if err == nil {
+		t.Fatal("超时应返回错误")
+	}
+	if !strings.Contains(err.Error(), "3 次工具调用") {
+		t.Fatalf("超时文案应包含工具调用次数: %v", err)
+	}
+}
+
+// 人工停止不能显示成超时，否则排障时无法判断是谁停的。
+func TestRuntimeCancelReportsStop(t *testing.T) {
+	rt, _, _ := newTestRuntime(t, "hang", 30*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		cancel()
+	}()
+	_, err := rt.Run(ctx, input("feishu:chat:cancel"))
+	if err == nil {
+		t.Fatal("取消应返回错误")
+	}
+	if !errors.Is(err, errAborted) {
+		t.Fatalf("应包装 errAborted，实际 %v", err)
+	}
+	if !strings.Contains(err.Error(), "收到停止指令") || strings.Contains(err.Error(), "超过") {
+		t.Fatalf("停止文案不正确: %v", err)
 	}
 }
 

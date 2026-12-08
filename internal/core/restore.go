@@ -27,6 +27,11 @@ func (e *Engine) Restore(ctx context.Context) error {
 		if n := seqSuffix(m.ID); n > e.seq[m.ConversationID] {
 			e.seq[m.ConversationID] = n
 		}
+		// 恢复最后活跃日期，否则重启后第一条消息不会换代，
+		// 昨天的 pi 会话文件会被继续复用（跨天累积的根因之一）。
+		if day := m.CreatedAt.Format("2006-01-02"); day > e.lastActive[m.ConversationID] {
+			e.lastActive[m.ConversationID] = day
+		}
 		if m.Status == "queued" {
 			e.order[m.ConversationID] = append(e.order[m.ConversationID], m.ID)
 		}

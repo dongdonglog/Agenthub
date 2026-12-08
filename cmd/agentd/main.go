@@ -257,6 +257,18 @@ func run() int {
 				images = true
 			}
 		}
+		// main 线路没有视觉模型时，路由器会把带图请求回落到 vision 线路；
+		// 这里必须同样认，否则 models.json 声明 input 只有 text，pi 会丢弃图片。
+		if !images {
+			if visionRoute, ok := current.Route("vision"); ok {
+				for _, id := range visionRoute.Candidates {
+					if model, ok := current.Model(id); ok && model.Supports("vision") {
+						images = true
+						break
+					}
+				}
+			}
+		}
 		return pi.PrepareAgentDir(pi.AgentConfig{
 			Dir:            piAgentDir,
 			RouterURL:      router.URL(),
@@ -349,6 +361,7 @@ func run() int {
 	engine.SetDeliveryLease(time.Duration(cfg.DeliveryLeaseSeconds) * time.Second)
 	// 不使用「运行时长」判定：真正在跑的长任务会持续刷新心跳，不会被误回收。
 	engine.SetOutboundQPS(cfg.OutboundQPS)
+	engine.SetBusinessTimezone(cfg.BusinessTimezone)
 	engine.SetProfileSource(func() core.ProfileSelection {
 		active := profiles.Active()
 		return core.ProfileSelection{Name: active.Name, Skills: active.Skills, MCPs: active.MCPs}

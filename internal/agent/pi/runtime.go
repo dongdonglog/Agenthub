@@ -301,7 +301,25 @@ func mergeEnv(base, override []string) []string {
 	return out
 }
 
+// errAborted 表示运行没有正常结束。它只是哨兵值，真正给用户看的措辞由
+// abortError 生成：超时和人工停止必须能区分，否则排障时无法判断是谁停的。
 var errAborted = errors.New("pi 运行被中止")
+
+// abortError 把「为什么停」写进错误文本。
+//
+// @remarks 只在这里拼用户可见文案：调用方用 errors.Is(err, errAborted) 判断，
+// 不依赖文本匹配。toolCalls 为已执行的工具数，用于判断是「在探索」还是「卡死」。
+func abortError(timedOut bool, timeout time.Duration, toolCalls int) error {
+	detail := ""
+	if toolCalls > 0 {
+		detail = fmt.Sprintf("已执行 %d 次工具调用，", toolCalls)
+	}
+	if timedOut {
+		return fmt.Errorf("%w：超过 %s 未完成（%s可加大 PI_TIMEOUT_SECONDS，或补充更明确的上下文后重试）",
+			errAborted, timeout, detail)
+	}
+	return fmt.Errorf("%w：收到停止指令（%s已中止）", errAborted, detail)
+}
 
 type rpcResponse struct {
 	Type    string          `json:"type"`
@@ -467,16 +485,19 @@ func (r *Runtime) runProcess(ctx context.Context, ws, session, prompt string, in
 	var final []string
 	var terminalErr string
 	var usage agent.Usage
+	var toolCalls int
 	settled := false
 	timer := time.NewTimer(r.cfg.Timeout)
 	defer timer.Stop()
 
-	settle := func(aborted bool) (agent.Output, error) {
+	settle := func(aborted, timedOut bool) (agent.Output, error) {
 		settled = true
 		text := strings.Join(final, "\n\n")
 		switch {
+		case timedOut:
+			return agent.Output{Text: text, Usage: usage}, abortError(true, r.cfg.Timeout, toolCalls)
 		case aborted:
-			return agent.Output{Text: text, Usage: usage}, errAborted
+			return agent.Output{Text: text, Usage: usage}, abortError(false, 0, toolCalls)
 		case terminalErr != "":
 			return agent.Output{Text: text, Usage: usage}, fmt.Errorf("pi 运行失败: %s", terminalErr)
 		case strings.TrimSpace(text) == "":
@@ -490,19 +511,19 @@ func (r *Runtime) runProcess(ctx context.Context, ws, session, prompt string, in
 		select {
 		case <-ctx.Done():
 			r.abort(write, cmd)
-			return settle(true)
+			return settle(true, false)
 		case <-timer.C:
 			r.abort(write, cmd)
-			return settle(true)
+			return settle(true, true)
 		case lm := <-lines:
 			if lm.err != nil {
 				if lm.err == io.EOF || lm.err == context.Canceled {
 					if terminalErr == "" && len(final) == 0 && stderrTail != "" {
 						terminalErr = "进程提前退出：" + stderrTail
 					}
-					return settle(false)
+					return settle(false, false)
 				}
-				return settle(false)
+				return settle(false, false)
 			}
 			var ev rpcEvent
 			if json.Unmarshal(lm.line, &ev) != nil {
@@ -518,6 +539,7 @@ func (r *Runtime) runProcess(ctx context.Context, ws, session, prompt string, in
 					progress(in, "正在生成")
 				}
 			case "tool_execution_start":
+				toolCalls++
 				if in.OnTool != nil {
 					in.OnTool(ev.ToolName, 0, nil)
 				}
@@ -538,9 +560,9 @@ func (r *Runtime) runProcess(ctx context.Context, ws, session, prompt string, in
 				}
 			case "agent_settled":
 				if ev.Aborted {
-					return settle(true)
+					return settle(true, false)
 				}
-				return settle(false)
+				return settle(false, false)
 			}
 			_ = settled
 		}
