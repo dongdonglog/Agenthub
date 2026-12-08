@@ -10,6 +10,11 @@ RUN npm run build
 FROM golang:1.23-bookworm AS build
 WORKDIR /src
 ARG VERSION=dev
+# 复用宿主机的代理 / Go 模块缓存，避免 proxy.golang.org 在国内超时
+ARG GOPROXY
+ARG HTTP_PROXY
+ARG HTTPS_PROXY
+ARG NO_PROXY
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .

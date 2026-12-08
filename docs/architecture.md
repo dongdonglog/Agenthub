@@ -158,6 +158,11 @@ queued ──▶ running ──▶ completed
 - `internal/modelcfg`：供应商 / 模型 / 线路的配置与 v1→v2 迁移；
 - `internal/modelrouter`：回环 OpenAI 兼容代理，负责候选选择、错误分类、流式边界、熔断与指标；
 - pi 的 `models.json` 指向该代理，虚拟模型名即线路名（默认 `main`）；
+- **能力回落**：请求里带 `image_url` 而 `main` 线路没有 `vision` 候选时，路由器回落到
+  `vision` 线路（指标 `model_router_route_fallbacks_total`，响应头 `X-AgentHub-Route` 给出实际线路）。
+  需要回落是因为 pi 只认 `models.json` 里的单条线路，调用方无法自己切线路；
+  同时 `PrepareAgentDir` 要为视觉模型写 `"input": ["text","image"]`，否则 pi 的 read 工具
+  会认定「当前模型不支持图片」并把图片从请求里丢掉——这两处任缺一处，用户发图都不可用。
 - 启动时随机端口 + 内部 token，不对外暴露；配置变更热更新，无需重启。
 
 ## 4.3 定时任务
@@ -169,6 +174,10 @@ queued ──▶ running ──▶ completed
 - 恢复：进程在抢占与回填之间崩溃会留下 `claimed_at`；`RecoverStaleClaims` 在每次 tick 找回
   超过 `ClaimStaleAfter`（30 分钟）的领取，按 cron 重算下次时间，不伪造执行记录；
 - 触发仍走 `Engine.Submit`，因此同样受批次、串行与投递语义约束。
+- **会话键按天隔离**：`cron:<task_id>:<chat_id>:<YYYY-MM-DD>`。定时任务是周期性独立作业，
+  不能共享上下文——若沿用固定键，前一天的整轮工具结果会带进下一次触发，输入 token 逐日累积。
+  真实事故（2026-12-02）：A10 每日巡检第 2 次运行即达 33 万输入 token / 606 秒并超时。
+  同一天内手动补跑仍复用同一会话，便于前后对照。
 
 ## 5. 数据模型
 
@@ -176,7 +185,7 @@ queued ──▶ running ──▶ completed
 
 | 表 | 职责 | 关键约束 |
 |---|---|---|
-| `conversation_state` | 会话键与当前代 | `id` 主键；`generation` 随 `/reset` 递增 |
+| `conversation_state` | 会话键与当前代 | `id` 主键；`generation` 随 `/reset` **或跨天**递增 |
 | `message_state` | 消息与助手回复 | `(conversation_id, external_id)` 唯一；`role` 区分 user/assistant |
 | `run_state` | 运行状态与 token | `id` 主键；终态写 `ended_at` |
 | `delivery_state` | 投递箱 | `idempotency_key` 唯一；`state` 状态机（含 `claimed`/`calling`/`ambiguous`）；租约 `lease_owner` / `lease_token` / `lease_expires_at` 与 `send_phase` |
@@ -236,6 +245,23 @@ Linux 可选 user namespace。
 | I4 投影不回写 | 卡片/表情失败只记日志并降级为文本 |
 | I5 投递幂等 | `idempotency_key` 唯一 + 租约状态机 + `ambiguous` 不自动重发 |
 | I6 迟到事件丢弃 | 事件按 `run_id` 归属；终态不可逆 |
+| I7 会话跨天换代 | `Submit` 调 `rolloverGeneration`，按 `AGENTHUB_BUSINESS_TIMEZONE`（默认 `Asia/Shanghai`）切天；同日追问同代，跨天首条换代，`conversation_state.generation` 持久化 |
+
+### 为什么会话要跨天换代
+
+pi 的会话文件按会话键**跨天追加**：一个连用三天的会话实测涨到 **108,800 token**
+（`cacheRead` 从 0 一路爬到 10 万），而 `run_state.input_tokens` 只记新增部分（几百），
+问题长期被统计口径掩盖。后果是每问一句都先付这份历史——模型在 10 万级上下文上思考、
+单轮输出 1,000+ token，最终 604 秒撞上 `PI_TIMEOUT_SECONDS`。
+
+换代同时切断两侧历史：pi 会话文件随代切换（`sessionKey` 带 `-g<代>`），
+Go 侧 `history` 本就按 `Generation` 过滤。定时任务早已按天分键
+（`cron:<task_id>:<chat_id>:<YYYY-MM-DD>`），这里把同一语义推广到群聊/私聊。
+
+自动压缩阈值也在同一次改动里下压：pi 的条件是
+`contextTokens > contextWindow - reserveTokens`，默认预留 16384 配 128000 窗口意味着
+要涨到 111,616 才压缩。`PrepareAgentDir` 现在生成 `<agent-dir>/settings.json`
+把预留提到窗口的 45%（压缩阈值 ≈70,400）。
 
 ## 8. 错误分类
 

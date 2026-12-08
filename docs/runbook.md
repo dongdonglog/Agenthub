@@ -91,6 +91,7 @@ curl -s https://open.feishu.cn/open-apis/bot/v3/info -H "Authorization: Bearer $
 | `AGENTHUB_QUEUE_TTL_SECONDS` | `21600` | 排队消息最长等待秒数；0 关闭 |
 | `AGENTHUB_DELIVERY_LEASE_SECONDS` | `120` | 投递领取租约，应大于单次通道调用耗时 |
 | `AGENTHUB_OUTBOUND_QPS` | `0` | 跨会话共享出站消息速率；0 不限 |
+| `AGENTHUB_BUSINESS_TIMEZONE` | `Asia/Shanghai` | 会话跨天自动换代使用的业务时区 |
 | `AGENTHUB_AIOPS_ENABLED` | `false` | 启用 Alertmanager 告警入口 |
 | `AGENTHUB_AIOPS_TOKEN` | 空 | 告警 webhook Bearer token |
 | `AGENTHUB_AIOPS_CHAT_ID` | 空 | 事故诊断投递的飞书群 ID |
@@ -122,7 +123,7 @@ curl -s https://open.feishu.cn/open-apis/bot/v3/info -H "Authorization: Bearer $
 | `PI_SESSION_DIR` | `<data>/pi/sessions` | 会话文件目录 |
 | `PI_WORKSPACE_DIR` | `<data>/pi/workspaces` | 会话工作区 |
 | `PI_ISOLATION` | `namespace` | `namespace` / `process_group` |
-| `PI_TIMEOUT_SECONDS` | `600` | 单次运行时限 |
+| `PI_TIMEOUT_SECONDS` | `600` | 单次运行时限；超时中止并报「超过 N 未完成（已执行 M 次工具调用）」 |
 | `DINGTALK_CLIENT_ID` | 空 | 钉钉应用 Client ID（channel=dingtalk 必填） |
 | `DINGTALK_CLIENT_SECRET` | 空 | 钉钉应用 Client Secret |
 | `DINGTALK_REQUIRE_MENTION` | `true` | 钉钉群聊是否必须 @机器人 |
@@ -184,6 +185,23 @@ curl -s https://open.feishu.cn/open-apis/bot/v3/info -H "Authorization: Bearer $
 - 下载在事件确认之后异步进行，完成才入队；单个附件失败只影响该附件；
 - 模型侧：小文本内联，其余通过 `read_file` 读取，路径被限制在附件目录内。
 
+飞书三种带图形态，别只测一种：
+
+| 用户动作 | `message_type` | 图片位置 | 备注 |
+|---|---|---|---|
+| 直接发送图片文件 | `image` | `content.image_key` | 最直白，历史上一直正常 |
+| 拖拽/粘贴进输入框 | `post` | `content[][]` 里 `tag=img` 的 `image_key` | **曾经整条被丢弃** |
+| 富文本里附图 + 文字 | `post` | 同上，与 `tag=text` 混排 | 正文补 `[图片]` 占位 |
+
+- `post` 里的 `img`/`media`/`file` 都会解析成附件；`image_key` 没有扩展名，
+  先按 `image.png` 命名，下载完成后按文件头纠正为 `.jpg`/`.png`/`.gif`/`.webp`/`.bmp`，
+  并把真实 MIME 写回附件。pi 同样按内容嗅探，所以后缀只影响可读性，不影响能否看图。
+- 图片附件会走视觉线路：`main` 无视觉候选时路由器回落到 `vision` 线路，
+  同时 `models.json` 给视觉模型声明 `"input": ["text","image"]`。
+  两处缺一：前者 400，后者图片被静默丢弃。
+- 自检：`docker logs agenthub-app-1 --since 10m | grep -i attachment` 应有下载记录；
+  容器内 `ls /data/attachments/<message_id>/` 应看到 `0_image.png`。
+
 ### 4.5 持久化
 
 - 消息、运行、投递写入 `message_state` / `run_state` / `delivery_state`；
@@ -233,6 +251,56 @@ curl -s https://open.feishu.cn/open-apis/bot/v3/info -H "Authorization: Bearer $
 | 重复回复 | 检查幂等键与投递状态 | 查 `delivery` 表 |
 | 消息处理超时 | 模型/工具耗时 | 调小批次或超时，看 trace |
 | 内存上涨 | 附件是否流式、上下文是否过大 | 检查配额与压缩策略 |
+
+### 6.0 「pi 运行被中止」怎么读
+
+这条错误有两个来源，**看括号里的措辞就能区分**（`internal/agent/pi/runtime.go` `abortError`）：
+
+| 文案 | 含义 | 处置 |
+|---|---|---|
+| `超过 10m0s 未完成（已执行 N 次工具调用，…）` | 撞上 `PI_TIMEOUT_SECONDS` | 看 N：N 很大说明在持续探索，让提问更具体或加 `PI_TIMEOUT_SECONDS` |
+| `收到停止指令（已中止）` | 有人点了停止或在途被取消 | 无需处置，重问即可 |
+
+真实案例（2026-12-01）：一句「184 是目前在 airflow 上管理的吗」，
+pi 不确定 "184" 指哪个节点，用 20 多个 `kubectl -o json` 全集群扫描试探，
+累计 **242k 输入 token / 71 次工具调用**，第 604s 被超时中止。
+修复同时落在三处：区分超时与停止的文案、系统提示词里的收敛纪律
+（禁全量 `-o json`、先消歧、先窄后宽）、以及本节的处置说明。
+
+### 6.0.1 内网全部不可达（所有内网 API 同时 `http=000`）
+
+**症状**：Airflow / Grafana / Jenkins / Harbor **同时**超时，返回码 `000`，
+但 DNS 能正常解析、TCP 端口显示"可连"、公网（如 baidu）访问正常。
+
+**根因（真实踩过）**：本机代理的 TUN 网卡劫持了内网流量。检查路由：
+
+```bash
+ip route get <内网地址>
+# 异常：<内网地址> via 198.18.0.2 dev Meta table 2022 src 198.18.0.1
+#        ^^^^^^^^^^ 走 Meta(TUN) 而不是物理网卡 <物理网卡名>
+```
+
+`198.18.0.0/15` 是 Clash/Mihomo 的 fake-IP 段。`ip rule` 里
+`9002: not from all iif lo lookup 2022` 会把**所有**流量（含内网）导入 TUN，
+代理无法处理内网地址，于是连接永久挂起——**TCP 握手看起来成功、应用层无响应**，
+极易被误判为"服务挂了"。
+
+**判定**：绑定物理网卡立刻就能通，说明是路由劫持而非服务故障：
+
+```bash
+curl -s -m 8 --noproxy '*' --interface <物理网卡名> https://<内网地址>/ -o /dev/null -w '%{http_code}\n'
+# 200/404/401 等任何真实响应 = TUN 劫持；仍 000 = 服务侧真故障
+```
+
+**处置**：在代理客户端给内网段加直连规则（`10.0.0.0/8`、`172.16.0.0/12`、
+`192.168.0.0/16`，以及 `<公司内网根域名>` 等内网域名），或临时关闭 TUN 模式。
+**注意**：AgentHub 容器继承宿主机的出网路径，宿主机路由劫持会直接让巡检全项失败，
+表现为「巡检未完成」而不是「平台故障」——汇报时务必区分这两者。
+
+时间线（2026-12-02）：02:00 巡检启动时该问题已存在，
+pi 花约 7 分钟做 DNS/TCP/代理排查（占满 600s 预算的 70%），
+最终未采集到任何指标。技能已加入 §2 前置连通性自检：2 秒探测失败即
+输出「巡检未完成」并停止，不再浪费预算做网络排查。
 
 ## 6.1 停机
 

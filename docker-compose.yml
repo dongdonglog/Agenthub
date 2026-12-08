@@ -26,8 +26,10 @@ services:
     image: donglog/agenthub:${AGENTHUB_TAG:-latest}
     build:
       context: .
+      # 国内网络：构建期走宿主机可达的 Go 代理，避免 proxy.golang.org 超时
       args:
         VERSION: ${AGENTHUB_TAG:-dev}
+        GOPROXY: ${BUILD_GOPROXY:-https://goproxy.cn,direct}
     restart: unless-stopped
     env_file:
       - .env

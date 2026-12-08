@@ -5,6 +5,71 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **主力模型换成 MiniMax M4，`deepseek-v4.1-flash` 退为 fallback**。
+  `main` 线路候选 `primary=minimax/minimax-m4`（原 `deepseek-v4.1-flash`）、
+  `fallback=deepseek/deepseek-v4.1-flash`（原 `deepseek-v4-pro`）。选型依据：
+  flash 是推理模型，每个回合都先吐 `reasoning_content` 再回答，一次只发两个
+  `tool_search` 的首回合就烧掉 2,248 输出 token；而耗时几乎等于
+  `输出 token ÷ 70~90 tok/s`（48 小时内实测 347s/17,403、604s/43,598、496s/46,454），
+  因此推理开销直接把运行推向超时。M4 同样带推理但显著更省，且实测能正常发出
+  `tool_calls`、能识图（`main` 线路无视觉候选时按既有逻辑回落 `vision`）。
+  该改动保存在运行时 `settings.yaml`（管理台可热更新，不入库），
+  新环境下若需保持一致请按此调整候选顺序。
+
+### Fixed
+
+- **群聊/私聊会话不再跨天累积上下文（同定时任务，按天换代）**。pi 会话文件是跨天追加的，
+  一个用了三天的会话涨到 **108,800 token**：用户每问一句都先付这份历史，模型在 10 万级
+  上下文上思考，单轮输出 1,000+ token，最终 604 秒撞上超时——而 Go 侧记录的 `input_tokens`
+  只有几百，问题被统计口径掩盖了很久。现在 `Engine.Submit` 在会话跨天时自动换代
+  （`lastActive` 按业务时区切天），既切 pi 会话文件也切 Go 侧 `history`（本就按代过滤）。
+  同一天内的追问保持同一代；`/reset`、`/stop`、`RunOwner` 依赖的会话键保持不变。
+  新增 `AGENTHUB_BUSINESS_TIMEZONE`（默认 `Asia/Shanghai`），否则容器 UTC 会把北京时间
+  早上 8 点前的消息算作「昨天」。重启后从已恢复消息的时间重建 `lastActive`。
+- **pi 的自动压缩阈值改为 70,400 token（原 111,616）**。pi 的条件是
+  `contextTokens > contextWindow - reserveTokens`，默认 `reserveTokens=16384` 配 128000 窗口
+  意味着要涨到 111,616 才压缩，而实测运行停在 10~11 万——几乎每次都在满窗上下边上跑。
+  现在 `PrepareAgentDir` 生成 `<agent-dir>/settings.json` 把预留提到窗口的 45%
+  （`CompactionReserveTokens` 可覆盖），压缩后上下文从 29,696 起算而非 10 万。
+- **「排查节奏」提示词改为「敢下结论」**：超时的真实形态是**反复自我推翻**（一次 604 秒的
+  运行里 560 秒在模型思考，40 次工具调用反复查同一个 ConfigMap 7 次、scheduler 日志 8 次，
+  最后停在「Hmm wait… So there are two sets?」并以超时告终，没有任何结论）。现在明确：
+  同一查询不许重复；两次无新信息即下结论；「我还不确定」是合法且被鼓励的输出；
+  不要反复推翻自己（除非出现直接反证）；消耗约 1/2 时间预算就交付。
+- **飞书图片消息修复：拖进输入框发的图现在能收到**。飞书把拖拽/粘贴进输入框的图片
+  放进富文本 `post` 消息的 `img` 标签，而 `parsePost` 此前只认 `text`/`a`/`at`，
+  图片既不生成占位文本也不产生附件——下载逻辑根本没被触发，用户看到的就是
+  「发了图，机器人说没收到」。现在 `img`/`media`/`file` 都会解析成附件并把
+  `[图片]`/`[视频]`/`[文件：xxx]` 写进正文；`message_type=image` 的单图消息原本就是好的。
+  下载后按文件内容纠正图片后缀（飞书 `image_key` 无扩展名，实际多为 JPEG），
+  避免出现「名字叫 image.png 内容是 JPEG」这种误导性证据。
+- **带图请求不再被路由到纯文本模型**：`main` 线路的候选都是 `capabilities: [text]`，
+  而 pi 固定只读 `models.json` 里的单条线路，无法自己切到 `vision` 线路，于是带图请求
+  直接 400。现在路由器在请求含 `image_url` 且主线路无视觉候选时回落到 `vision` 线路
+  （指标 `model_router_route_fallbacks_total`），纯文本请求仍走 `main`。
+- **`models.json` 现在会声明图片输入**：`SupportsImages` 只按 `main` 候选计算，
+  视觉模型在 `models.json` 里仍是 `"input": ["text"]`，pi 的 read 工具据此判定
+  「当前模型不支持图片」并丢弃图片。现在 main 无视觉模型时改按 `vision` 线路判定，
+  且为该模型写 `"input": ["text", "image"]`。
+- **定时任务不再跨天累积上下文**：会话键从固定的 `cron:<chat>:scheduler` 改为
+  `cron:<task_id>:<chat_id>:<YYYY-MM-DD>`。此前每日巡检第 2 次触发就继承前一天的完整
+  工具结果，输入 token 达 33 万、耗时 606 秒并撞上超时；改为按天分键后每次都是干净上下文。
+  同一天内手动补跑仍复用同一会话。
+- **「pi 运行被中止」现在能区分是超时还是人工停止**：此前 `ctx.Done()` 与 `timer.C`
+  都返回同一个 `errAborted`，排障时无法判断是谁停的。现在超时文案为
+  `超过 10m0s 未完成（已执行 N 次工具调用，可加大 PI_TIMEOUT_SECONDS…）`，
+  人工停止为 `收到停止指令（已中止）`；`errors.Is(err, errAborted)` 语义不变。
+
+### Added
+
+- 系统提示词新增「排查节奏」章节：指代不明先消歧、禁止 `kubectl … -o json` 全量导出后
+  本地过滤、先窄后宽、同一查询不许重复、两次无新信息即下结论、不要反复推翻自己、
+  消耗约 1/2 时限就先交付已有结论。起因是一次真实超时：一句模糊提问触发 71 次工具调用 /
+  242k 输入 token 的全集群扫描，最后停在「Hmm wait… So there are two sets?」没有任何结论。
+- `docs/runbook.md` §6.0「『pi 运行被中止』怎么读」：两种措辞的判据与处置。
+
 ## [0.5.0] - 2026-11-18
 
 **升级注意**：`AGENTHUB_ENV=production` 现在必须配置管理面令牌，否则进程以退出码 2
