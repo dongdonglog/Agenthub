@@ -49,6 +49,12 @@ func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
 				"code": 0, "msg": "ok", "tenant_access_token": "t-test", "expire": 7200,
 			})
 		case strings.Contains(r.URL.Path, "/resources/"):
+			// 飞书的 image_key 不带扩展名，真实格式只能靠内容判断；
+			// 这里按 fileKey 区分，让用例能覆盖「下载后纠正后缀」这条路径。
+			if strings.Contains(r.URL.Path, "jpeg") {
+				_, _ = w.Write(fakeJPEG)
+				return
+			}
 			_, _ = w.Write([]byte("attachment-bytes"))
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/im/v1/messages/"):
 			senderType := "user"
@@ -273,6 +279,95 @@ func TestImageAttachmentDownloadedBeforeSubmit(t *testing.T) {
 	if !strings.HasPrefix(msgs[0].Attachments[0].Path, dir) {
 		t.Fatalf("path 不在附件目录: %s", msgs[0].Attachments[0].Path)
 	}
+}
+
+// TestPostImageAttachmentDownloaded 覆盖「图片拖进输入框（post 富文本）」的下载链路。
+//
+// @remarks 这条路径与 image 消息不同：图片只出现在 post 的 img 标签里。
+// 曾经只解析 text，图片整条被丢掉，用户看到的就是「发图了但机器人没收到」。
+func TestPostImageAttachmentDownloaded(t *testing.T) {
+	hook, engine, _, dir := newHookWithDir(t)
+	post(t, hook, postImageEventJSON("ev_post_img", "om_post_img", "oc_1", "ou_user"))
+
+	var msgs []*core.Message
+	for i := 0; i < 60; i++ {
+		msgs = engine.Messages("tenant_1:oc_1:ou_user")
+		if len(msgs) > 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(msgs) != 1 {
+		t.Fatalf("messages = %d, want 1", len(msgs))
+	}
+	if len(msgs[0].Attachments) != 1 {
+		t.Fatalf("富文本图片未解析成附件: %+v", msgs[0].Attachments)
+	}
+	a := msgs[0].Attachments[0]
+	if a.Path == "" {
+		t.Fatalf("attachment 未落盘: %+v", a)
+	}
+	if !strings.HasSuffix(a.Name, ".png") {
+		t.Fatalf("附件名应带图片扩展名，实际 %q", a.Name)
+	}
+	// 假 API 返回的不是图片，扩展名纠正不会介入，这里只守住「不误改」。
+	if !strings.HasPrefix(a.Path, dir) {
+		t.Fatalf("path 不在附件目录: %s", a.Path)
+	}
+	if _, err := os.Stat(a.Path); err != nil {
+		t.Fatalf("附件文件不存在: %v", err)
+	}
+	if !strings.Contains(msgs[0].Text, "[图片]") || !strings.Contains(msgs[0].Text, "页面是这样的") {
+		t.Fatalf("文本应保留图片占位与正文: %q", msgs[0].Text)
+	}
+}
+
+// fakeJPEG 是 1x1 的真实 JPEG，用于验证按内容纠正图片后缀。
+var fakeJPEG = []byte{
+	0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01,
+	0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xD9,
+}
+
+// TestPostImageExtensionFollowsContent 守住「下载后按内容纠正图片后缀」。
+//
+// @remarks 飞书的 image_key 没有扩展名，我们按 image.png 命名；但实际图片
+// 多是 JPEG。pi 靠文件内容嗅探类型所以功能不受影响，可扩展名说谎会误导排障。
+func TestPostImageExtensionFollowsContent(t *testing.T) {
+	hook, engine, _, _ := newHookWithDir(t)
+	post(t, hook, postImageEventJSON("ev_jpg", "om_jpeg_1", "oc_1", "ou_user"))
+
+	var msgs []*core.Message
+	for i := 0; i < 60; i++ {
+		msgs = engine.Messages("tenant_1:oc_1:ou_user")
+		if len(msgs) > 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(msgs) != 1 || len(msgs[0].Attachments) != 1 {
+		t.Fatalf("附件未解析: %+v", msgs)
+	}
+	a := msgs[0].Attachments[0]
+	if a.Mime != "image/jpeg" {
+		t.Fatalf("mime = %q，期望 image/jpeg", a.Mime)
+	}
+	if !strings.HasSuffix(a.Path, ".jpg") {
+		t.Fatalf("JPEG 文件应按内容命名为 .jpg，实际 %s", a.Path)
+	}
+	if _, err := os.Stat(a.Path); err != nil {
+		t.Fatalf("附件文件不存在: %v", err)
+	}
+}
+
+func postImageEventJSON(eventID, messageID, chatID, sender string) string {
+	return fmt.Sprintf(`{
+	  "schema":"2.0",
+	  "header":{"event_id":"%s","event_type":"im.message.receive_v1","tenant_key":"tenant_1","app_id":"cli_test","token":"vt","create_time":"1700000000000"},
+	  "event":{
+	    "sender":{"sender_id":{"open_id":"%s"},"sender_type":"user"},
+	    "message":{"message_id":"%s","chat_id":"%s","chat_type":"p2p","message_type":"post","content":"{\"title\":\"\",\"content\":[[{\"tag\":\"img\",\"image_key\":\"img_v3_post\",\"width\":3310,\"height\":924}],[{\"tag\":\"text\",\"text\":\"我看页面是这样的\"}]]}","create_time":"1700000000000"}
+	  }
+	}`, eventID, sender, messageID, chatID)
 }
 
 func TestCommandStatusRepliesWithoutQueueing(t *testing.T) {

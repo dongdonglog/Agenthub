@@ -2,6 +2,7 @@ package feishu_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/moying/agenthub/internal/platform/feishu"
@@ -130,6 +131,61 @@ func TestParsePost(t *testing.T) {
 	}
 	if msg.Text != "周报\n本周完成：上线\n看板(https://example.com)" {
 		t.Fatalf("post 文本 = %q", msg.Text)
+	}
+	if len(msg.Attachments) != 0 {
+		t.Fatalf("纯文本 post 不该产生附件: %+v", msg.Attachments)
+	}
+}
+
+// TestParsePostWithImage 守住「图片拖进输入框发送」这条路径。
+//
+// @remarks 飞书把拖拽进来的图片放进 post 的 img 标签而不是发 image 消息；
+// 只解析 text 会让图片静默消失，用户侧表现就是「发了但机器人没收到」。
+func TestParsePostWithImage(t *testing.T) {
+	p := textEvent("om_10", "oc_10", "ou_10", "")
+	p.Event.Message.MessageType = "post"
+	p.Event.Message.Content = `{"title":"","content":[[{"tag":"img","image_key":"img_v3_02181_abc","width":3310,"height":924}],[{"tag":"text","text":"我看页面是这样的"}]]}`
+
+	msg, ok := feishu.ParseMessage(p, "ou_bot")
+	if !ok {
+		t.Fatal("expected parsed")
+	}
+	if msg.Text != "[图片]\n我看页面是这样的" {
+		t.Fatalf("post 文本 = %q", msg.Text)
+	}
+	if len(msg.Attachments) != 1 {
+		t.Fatalf("post 内图片未解析成附件: %+v", msg.Attachments)
+	}
+	a := msg.Attachments[0]
+	if a.Kind != "image" || a.FileKey != "img_v3_02181_abc" {
+		t.Fatalf("图片附件字段不对: %+v", a)
+	}
+	if !strings.HasSuffix(a.Name, ".png") {
+		t.Fatalf("图片附件名应带扩展名，实际 %q", a.Name)
+	}
+}
+
+// TestParsePostWithMediaAndFile 覆盖富文本里的视频与文件标签。
+func TestParsePostWithMediaAndFile(t *testing.T) {
+	p := textEvent("om_11", "oc_11", "ou_11", "")
+	p.Event.Message.MessageType = "post"
+	p.Event.Message.Content = `{"content":[[{"tag":"media","file_key":"file_v3_v","file_name":"录屏.mp4"},{"tag":"file","file_key":"file_v3_f","file_name":"日志.zip"}]]}`
+
+	msg, ok := feishu.ParseMessage(p, "ou_bot")
+	if !ok {
+		t.Fatal("expected parsed")
+	}
+	if len(msg.Attachments) != 2 {
+		t.Fatalf("应解析出 2 个附件: %+v", msg.Attachments)
+	}
+	if msg.Attachments[0].Kind != "media" || msg.Attachments[0].Name != "录屏.mp4" {
+		t.Fatalf("视频附件不对: %+v", msg.Attachments[0])
+	}
+	if msg.Attachments[1].Kind != "file" || msg.Attachments[1].Name != "日志.zip" {
+		t.Fatalf("文件附件不对: %+v", msg.Attachments[1])
+	}
+	if !strings.Contains(msg.Text, "日志.zip") {
+		t.Fatalf("文本应包含文件名提示: %q", msg.Text)
 	}
 }
 

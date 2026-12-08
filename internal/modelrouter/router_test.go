@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -201,7 +202,96 @@ func TestVisionFilter(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("无 vision 候选时应 400，实际 %d", resp.StatusCode)
+		t.Fatalf("既无视觉候选也无 vision 线路时应 400，实际 %d", resp.StatusCode)
+	}
+}
+
+// TestVisionRouteFallback 守住「main 没有视觉候选时回落到 vision 线路」。
+//
+// @remarks pi 只用 models.json 里的单条线路，调用方无法自己切线路；
+// 不回落到 vision 线路的话，用户发图必然 400，表现出来就是「图片没收到」。
+func TestVisionRouteFallback(t *testing.T) {
+	var gotModel string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var payload struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(raw, &payload)
+		mu.Lock()
+		gotModel = payload.Model
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[]}`)
+	}))
+	defer srv.Close()
+
+	cfg := modelcfg.Config{Version: 2}
+	cfg.Providers = []modelcfg.Provider{{Name: "p", BaseURL: srv.URL}}
+	cfg.Models = []modelcfg.Model{
+		{ID: "primary", Provider: "p", Model: "text-only", Capabilities: []string{"text"}},
+		{ID: "vision", Provider: "p", Model: "sees-images", Capabilities: []string{"text", "vision"}},
+	}
+	cfg.Routes = []modelcfg.Route{
+		{Name: "main", Candidates: []string{"primary"}, Retry: modelcfg.Retry{MaxAttempts: 1}, Circuit: modelcfg.Circuit{Failures: 3, CooldownSeconds: 60}},
+		{Name: "vision", Candidates: []string{"vision"}, Retry: modelcfg.Retry{MaxAttempts: 1}, Circuit: modelcfg.Circuit{Failures: 3, CooldownSeconds: 60}},
+	}
+	metrics := &stubMetrics{}
+	router := New(cfg, "tok", metrics, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := router.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = router.Close(context.Background()) })
+
+	body := `{"model":"main","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,x"}}]}]}`
+	req, _ := http.NewRequest(http.MethodPost, router.URL()+"/chat/completions", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer tok")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("带图请求应回落到 vision 线路，实际 %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("X-AgentHub-Route"); got != "vision" {
+		t.Fatalf("响应线路 = %q，期望 vision", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if gotModel != "sees-images" {
+		t.Fatalf("上游收到 model = %q，期望视觉模型", gotModel)
+	}
+	if metrics.counts["model_router_route_fallbacks_total"] == 0 {
+		t.Fatal("未记录按能力回落指标")
+	}
+}
+
+// TestVisionRouteFallbackKeepsTextOnMain 确认纯文本请求仍走主线路。
+func TestVisionRouteFallbackKeepsTextOnMain(t *testing.T) {
+	srv := upstream(t, 200, `{"choices":[]}`)
+	defer srv.Close()
+	cfg := modelcfg.Config{Version: 2}
+	cfg.Providers = []modelcfg.Provider{{Name: "p", BaseURL: srv.URL}}
+	cfg.Models = []modelcfg.Model{
+		{ID: "primary", Provider: "p", Model: "text-only", Capabilities: []string{"text"}},
+		{ID: "vision", Provider: "p", Model: "sees-images", Capabilities: []string{"text", "vision"}},
+	}
+	cfg.Routes = []modelcfg.Route{
+		{Name: "main", Candidates: []string{"primary"}, Retry: modelcfg.Retry{MaxAttempts: 1}, Circuit: modelcfg.Circuit{Failures: 3, CooldownSeconds: 60}},
+		{Name: "vision", Candidates: []string{"vision"}, Retry: modelcfg.Retry{MaxAttempts: 1}, Circuit: modelcfg.Circuit{Failures: 3, CooldownSeconds: 60}},
+	}
+	router := New(cfg, "tok", &stubMetrics{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := router.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = router.Close(context.Background()) })
+
+	resp := chat(t, router, false)
+	defer resp.Body.Close()
+	if got := resp.Header.Get("X-AgentHub-Route"); got != "main" {
+		t.Fatalf("纯文本请求不应回落，实际线路 %q", got)
 	}
 }
 

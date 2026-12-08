@@ -29,7 +29,9 @@ export default function (pi: ExtensionAPI) {
     const branch = ctx.sessionManager.getBranch();
     const usedQuery = branch.some((entry) => {
       if (entry.type !== "message" || entry.message.role !== "toolResult") return false;
-      return /^(prom_|loki_|tempo_|k8s_|ops_investigate|mcp__ops)/.test(entry.message.toolName ?? "");
+      // mcp__<server>__<tool> 是 pi 的 MCP 工具命名规则：接了什么 MCP 就算什么证据源，
+      // 不写死服务名，否则新接 grafana/kubernetes/airflow 会被误判成「没查过」。
+      return /^(prom_|loki_|tempo_|k8s_|ops_investigate|mcp__)/.test(entry.message.toolName ?? "");
     });
     if (usedQuery) return undefined;
     evidenceNudged = true;

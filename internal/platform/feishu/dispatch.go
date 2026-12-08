@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -237,10 +238,69 @@ func (d *Dispatcher) fetchAttachments(ctx context.Context, msg *channel.Inbound)
 			d.log.Warn("download attachment failed", "message", msg.ExternalID, "file", a.Name, "error", err)
 			continue
 		}
+		// 飞书不告诉我们图片真实格式（image_key 无扩展名），按内容纠正后缀，
+		// 避免文件名写 .png 而实际是 JPEG 这类误导。
+		if a.Kind == "image" {
+			if mime := sniffImageMime(path); mime != "" {
+				if fixed := withImageExt(path, mime); fixed != path {
+					if err := os.Rename(path, fixed); err == nil {
+						path = fixed
+					}
+				}
+				a.Mime = mime
+			}
+		}
 		a.Path = path
 		a.Size = n
-		d.log.Info("attachment saved", "message", msg.ExternalID, "name", a.Name, "bytes", n)
+		d.log.Info("attachment saved", "message", msg.ExternalID, "name", filepath.Base(path), "bytes", n)
 	}
+}
+
+// sniffImageMime 按文件头判断图片真实类型。
+//
+// @remarks 与 pi 的判定保持一致（JPEG/PNG/GIF/WebP/BMP），
+// 这样落盘扩展名和模型实际识别到的类型不会互相矛盾。
+func sniffImageMime(path string) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = file.Close() }()
+	head := make([]byte, 16)
+	n, err := io.ReadFull(file, head)
+	if err != nil && n < 4 {
+		return ""
+	}
+	head = head[:n]
+	switch {
+	case len(head) >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF:
+		return "image/jpeg"
+	case len(head) >= 16 && string(head[1:4]) == "PNG" && string(head[12:16]) == "IHDR":
+		return "image/png"
+	case len(head) >= 6 && (string(head[:6]) == "GIF87a" || string(head[:6]) == "GIF89a"):
+		return "image/gif"
+	case len(head) >= 12 && string(head[:4]) == "RIFF" && string(head[8:12]) == "WEBP":
+		return "image/webp"
+	case len(head) >= 2 && head[0] == 'B' && head[1] == 'M':
+		return "image/bmp"
+	default:
+		return ""
+	}
+}
+
+// withImageExt 把扩展名改成与真实类型一致。
+func withImageExt(path, mime string) string {
+	ext := map[string]string{
+		"image/jpeg": ".jpg",
+		"image/png":  ".png",
+		"image/gif":  ".gif",
+		"image/webp": ".webp",
+		"image/bmp":  ".bmp",
+	}[mime]
+	if ext == "" {
+		return path
+	}
+	return strings.TrimSuffix(path, filepath.Ext(path)) + ext
 }
 
 func (d *Dispatcher) isAdmin(openID string) bool {

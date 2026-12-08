@@ -140,14 +140,15 @@ func extractContent(msg Message) (string, []channel.Attachment) {
 		return stripMentions(c.Text, msg.Mentions), nil
 
 	case "post":
-		return parsePost(msg.Content), nil
+		text, attachments := parsePost(msg.Content)
+		return text, attachments
 
 	case "image":
 		var c struct {
 			ImageKey string `json:"image_key"`
 		}
 		_ = json.Unmarshal([]byte(msg.Content), &c)
-		return "[图片]", []channel.Attachment{{Kind: "image", FileKey: c.ImageKey}}
+		return "[图片]", []channel.Attachment{{Kind: "image", FileKey: c.ImageKey, Name: imageName(c.ImageKey)}}
 
 	case "file":
 		var c struct {
@@ -209,18 +210,29 @@ type postBody struct {
 }
 
 type postElement struct {
-	Tag    string `json:"tag"`
-	Text   string `json:"text"`
-	Href   string `json:"href"`
-	UserID string `json:"user_id"`
+	Tag      string `json:"tag"`
+	Text     string `json:"text"`
+	Href     string `json:"href"`
+	UserID   string `json:"user_id"`
+	ImageKey string `json:"image_key"`
+	FileName string `json:"file_name"`
+	FileKey  string `json:"file_key"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
 }
 
-func parsePost(raw string) string {
+// parsePost 把富文本消息拆成纯文本与附件。
+//
+// @remarks 图片拖进输入框发送时飞书会发 post 而不是 image，图片只出现在
+// content 的 img 标签里；只取 text 会把图片整条丢掉。
+// @returns 文本与按出现顺序排列的图片附件
+func parsePost(raw string) (string, []channel.Attachment) {
 	var p postBody
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
-		return "[富文本]"
+		return "[富文本]", nil
 	}
 	var b strings.Builder
+	var attachments []channel.Attachment
 	if p.Title != "" {
 		b.WriteString(p.Title)
 		b.WriteString("\n")
@@ -239,11 +251,47 @@ func parsePost(raw string) string {
 				if el.UserID != "" {
 					b.WriteString("@")
 				}
+			case "img":
+				b.WriteString("[图片]")
+				if el.ImageKey != "" {
+					attachments = append(attachments, channel.Attachment{
+						Kind: "image", FileKey: el.ImageKey, Name: imageName(el.ImageKey),
+					})
+				}
+			case "media":
+				b.WriteString("[视频]")
+				if el.FileKey != "" {
+					attachments = append(attachments, channel.Attachment{
+						Kind: "media", FileKey: el.FileKey, Name: el.FileName,
+					})
+				}
+			case "file":
+				label := el.FileName
+				if label == "" {
+					label = el.FileKey
+				}
+				b.WriteString("[文件：" + label + "]")
+				if el.FileKey != "" {
+					attachments = append(attachments, channel.Attachment{
+						Kind: "file", FileKey: el.FileKey, Name: el.FileName,
+					})
+				}
 			}
 		}
 		b.WriteString("\n")
 	}
-	return strings.TrimSpace(b.String())
+	return strings.TrimSpace(b.String()), attachments
+}
+
+// imageName 给没有文件名的图片补一个可读名。
+//
+// @remarks 附件落盘文件名会拼上序号，这里只需要保证有区分度与图片扩展名，
+// 让 pi 的 read 工具能按内容嗅探出 MIME。
+func imageName(imageKey string) string {
+	if imageKey == "" {
+		return "image.png"
+	}
+	return imageKey + ".png"
 }
 
 func stripMentions(text string, mentions []Mention) string {

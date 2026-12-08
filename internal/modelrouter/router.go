@@ -185,17 +185,7 @@ func (r *Router) handleChat(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	vision := hasImagePart(payload)
-	candidates := make([]modelcfg.Model, 0, len(route.Candidates))
-	for _, id := range route.Candidates {
-		model, ok := cfg.Model(id)
-		if !ok {
-			continue
-		}
-		if vision && !model.Supports("vision") {
-			continue
-		}
-		candidates = append(candidates, model)
-	}
+	route, candidates := r.pickRoute(cfg, route, vision)
 	if len(candidates) == 0 {
 		writeOpenAIError(w, http.StatusBadRequest, "没有满足请求能力的候选模型")
 		return
@@ -257,8 +247,50 @@ func (r *Router) handleChat(w http.ResponseWriter, req *http.Request) {
 			r.metrics.Inc("model_router_fallbacks_total", map[string]string{"route": route.Name})
 		}
 	}
-	r.log.Warn("model route exhausted", "route", routeName, "attempts", attempts, "error", lastErr)
+	r.log.Warn("model route exhausted", "route", route.Name, "attempts", attempts, "error", lastErr)
 	writeOpenAIError(w, http.StatusBadGateway, "所有候选模型均失败："+lastErr)
+}
+
+// pickRoute 按请求能力挑选实际执行的线路与候选。
+//
+// @remarks pi 始终只用 models.json 里的单条线路，因此「看图」不可能由调用方
+// 自己切到 vision 线路上来；请求里带图片而主线路没有视觉候选时，这里回落到
+// vision 线路，否则带图请求会直接 400。
+// @returns 实际生效的线路与其候选模型
+func (r *Router) pickRoute(cfg modelcfg.Config, route modelcfg.Route, vision bool) (modelcfg.Route, []modelcfg.Model) {
+	candidates := filterByCapability(cfg, route, vision)
+	if len(candidates) > 0 || !vision {
+		return route, candidates
+	}
+	fallback, ok := cfg.Route("vision")
+	if !ok || fallback.Name == route.Name {
+		return route, nil
+	}
+	fallbackCandidates := filterByCapability(cfg, fallback, true)
+	if len(fallbackCandidates) == 0 {
+		return route, nil
+	}
+	r.metrics.Inc("model_router_route_fallbacks_total", map[string]string{
+		"from": route.Name, "to": fallback.Name,
+	})
+	r.log.Info("model route fallback by capability", "from", route.Name, "to", fallback.Name)
+	return fallback, fallbackCandidates
+}
+
+// filterByCapability 按请求能力过滤候选；vision 为 false 时不做能力过滤。
+func filterByCapability(cfg modelcfg.Config, route modelcfg.Route, vision bool) []modelcfg.Model {
+	candidates := make([]modelcfg.Model, 0, len(route.Candidates))
+	for _, id := range route.Candidates {
+		model, ok := cfg.Model(id)
+		if !ok {
+			continue
+		}
+		if vision && !model.Supports("vision") {
+			continue
+		}
+		candidates = append(candidates, model)
+	}
+	return candidates
 }
 
 func (r *Router) tryJSON(ctx context.Context, provider modelcfg.Provider, model modelcfg.Model, body []byte) ([]byte, int, error) {
