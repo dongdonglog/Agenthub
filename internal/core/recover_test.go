@@ -261,3 +261,73 @@ func TestSweepUnclosedCards(t *testing.T) {
 		t.Fatalf("卡片应写入运行输出，实际 body = %q", presenter.body)
 	}
 }
+
+// TestCardFallbackDoesNotRepeatDeliveredOutput 守住「卡片收不了尾别重发全文」。
+//
+// @remarks 钉死的坑：已完成的运行如果一直改不动卡片，补发逻辑会把整篇输出
+// 当新消息再发一次。实测一条 4263 字的巡检报告被这样重复投递过。
+// 结果已投递时只能发一句定位提示。
+func TestCardFallbackDoesNotRepeatDeliveredOutput(t *testing.T) {
+	url := testDatabaseURL(t)
+	ctx := context.Background()
+	db, err := store.Open(ctx, url, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(ctx, db, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool().Exec(ctx, `TRUNCATE message_state, run_state, delivery_state`); err != nil {
+		t.Fatal(err)
+	}
+
+	journal := store.NewJournal(db)
+	now := time.Now()
+	const longOutput = "## 一、结论\n核心差距是统一账本、准入配额、闭环反馈三件事都没做。"
+	run := &core.Run{
+		ID: "run_dup", ConversationID: "aiops:inc_dup", ChatID: "oc_chat",
+		State: "completed", Output: longOutput, StartedAt: now.Add(-time.Minute),
+		EndedAt: now, TraceID: "tr_dup", CardHandle: "card_open_dup",
+	}
+	if err := journal.SaveRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	// 结果已经成功投递过
+	if err := journal.SaveDelivery(ctx, &core.Delivery{
+		RunID: "run_dup", IdempotencyKey: "run_dup:result", ChatID: "oc_chat",
+		Text: longOutput, State: "sent", CreatedAt: now.Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	presenter := &fakePresenter{closeErr: errors.New("feishu 500")}
+	engine := core.New(agent.Echo{}, &captureChannel{}, nil)
+	engine.SetJournal(journal)
+	engine.SetPresenter(presenter)
+	if err := engine.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// 一直失败，直到放弃重试并走补发路径
+	for i := 0; i < 25; i++ {
+		engine.SweepUnclosedCards(ctx)
+	}
+
+	delivered := engine.Deliveries()
+	var fallback *core.Delivery
+	for _, d := range delivered {
+		if d.IdempotencyKey == "interrupted:run_dup" {
+			fallback = d
+		}
+	}
+	if fallback == nil {
+		t.Fatal("放弃收尾时应补发一条说明")
+	}
+	if strings.Contains(fallback.Text, "统一账本") {
+		t.Fatalf("不应重发已投递的正文: %q", fallback.Text)
+	}
+	if !strings.Contains(fallback.Text, "run_dup") {
+		t.Fatalf("补发内容应带运行 ID 便于定位: %q", fallback.Text)
+	}
+}

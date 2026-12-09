@@ -203,9 +203,13 @@ func (e *Engine) SweepUnclosedCards(ctx context.Context) int {
 		}
 		if attempts >= maxCardCloseAttempts {
 			e.log.Error("card close gave up", "run", run.ID, "attempts", attempts, "error", err)
-			// 放弃前尽量让用户知道：卡片改不动时至少发一条文本。
+			// 放弃前让用户知道，但不能把已经投递过的正文再发一遍。
+			//
+			// @remarks 这里的 body 对已完成的运行是整篇输出；直接补发会让用户
+			// 每隔一段时间（尤其每次重启）就收到一份重复的长报告。
+			// 结果已经投递过时只发一句定位提示。
 			if run.ChatID != "" {
-				e.notifyInterrupted(ctx, run, body)
+				e.notifyInterrupted(ctx, run, e.cardFallbackBody(ctx, run, body))
 			}
 			continue
 		}
@@ -213,6 +217,35 @@ func (e *Engine) SweepUnclosedCards(ctx context.Context) int {
 	}
 	return closed
 }
+
+// cardFallbackBody 决定卡片收不了尾时补发的文本。
+//
+// @remarks 只有「结果还没送出去」才补全文，否则用户会收到与已投递内容
+// 完全相同的第二份长文（实测 4263 字报告被重复投递过）。
+// 终态投递不在内存里（Restore 只加载 pending），所以必须查库。
+func (e *Engine) cardFallbackBody(ctx context.Context, run *Run, full string) string {
+	if run.State != "completed" {
+		return full
+	}
+	sent := false
+	if e.journal != nil {
+		if d, err := e.journal.LoadDelivery(ctx, run.ID+":result"); err == nil && d != nil && d.State == "sent" {
+			sent = true
+		}
+	}
+	if !sent {
+		e.mu.Lock()
+		if d, ok := e.deliveries[run.ID+":result"]; ok && d.State == "sent" {
+			sent = true
+		}
+		e.mu.Unlock()
+	}
+	if sent {
+		return "本次结果已在上方卡片中；卡片状态更新失败，若未看到内容请在管理台查看运行 " + run.ID + "。"
+	}
+	return full
+}
+
 func (e *Engine) notifyInterrupted(ctx context.Context, run *Run, body string) {
 	delivery := &Delivery{
 		TraceID:        run.TraceID,
