@@ -467,3 +467,39 @@ func TestFirstByteTimeoutDoesNotCapWholeStream(t *testing.T) {
 		t.Fatalf("流应完整结束（含 finish_reason），实际 %s", raw)
 	}
 }
+
+// TestStreamIdleTimeoutSignalsClient 守住「上游吐完首块后卡死要主动收尾」。
+//
+// @remarks 参照 LiteLLM 的 stream_timeout 语义：每收到一块重新计时，超时判定
+// 上游失速。响应头已发出，不能再换候选，必须给客户端明确的 SSE 错误帧，
+// 否则调用方只能看到「没有 finish_reason 的流」。
+func TestStreamIdleTimeoutSignalsClient(t *testing.T) {
+	stall := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"开头\"}}]}\n\n")
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		time.Sleep(3 * time.Second) // 之后长时间不再输出
+	}))
+	defer stall.Close()
+
+	router, _ := newRouter(t, []*httptest.Server{stall}, 3)
+	router.SetStreamIdleTimeout(150 * time.Millisecond)
+
+	started := time.Now()
+	resp := chat(t, router, true)
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("卡死后应及时收尾，实际耗时 %s", elapsed)
+	}
+	body := string(raw)
+	if !strings.Contains(body, "upstream_stream_error") {
+		t.Fatalf("应给客户端明确的错误帧，实际 %s", body)
+	}
+	if !strings.Contains(body, "[DONE]") {
+		t.Fatalf("应补 [DONE] 收尾，实际 %s", body)
+	}
+}

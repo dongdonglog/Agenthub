@@ -48,6 +48,16 @@
 
 ### Fixed
 
+- **流式代理补齐「块间空闲超时 / 提交后信令 / 候选退避」**（参照 LiteLLM 的
+  `stream_timeout`、Envoy 的 `idle_timeout` 语义）。这三项此前缺失，导致两个后果：
+  上游吐完首块后卡死会让客户端干等 `totalTimeout`（10 分钟）；而流被截断时客户端
+  只看到「没有 finish_reason 的流」，只能报含糊的 error。现在：
+  - **块间空闲看门狗**：每收到一块重置计时，超过
+    `AGENTHUB_MODEL_STREAM_IDLE_TIMEOUT_SECONDS`（默认 120s）判定上游失速；
+  - **提交响应后不再换候选**（响应头已发出，换候选会破坏协议），改为补发一帧
+    `upstream_stream_error` 与 `[DONE]`，让调用方拿到明确原因；
+  - **候选间退避**：按 `retry.backoff_ms` 等待后再试下一家，避免瞬时放大压力。
+
 - **流式响应不再被首字节超时腰斩（含图请求报 `pi 运行失败: error` 的根因）**。
   `tryStream` 把 `firstByteTimeout`（90s）套在**整个请求**上，等于给流式响应设了硬上限：
   推理模型带图 + 28 个工具 + 长上下文时总耗时经常超过 90s，流被截断，pi 收到

@@ -51,6 +51,8 @@ type Router struct {
 
 	// firstByteTimeout 是等待上游首字节的上限，构造时可覆盖。
 	firstByteTimeout time.Duration
+	// streamIdleTimeout 是流式响应两块之间的最长静默，构造时可覆盖。
+	streamIdleTimeout time.Duration
 
 	server   *http.Server
 	listener net.Listener
@@ -64,8 +66,14 @@ const (
 	// 的场景下经常 90s 还没吐第一个字节，于是每轮都被判失败、攒够阈值即熔断，
 	// 表现为「pi 运行失败: error」。默认放宽到 300s，并允许按需覆盖。
 	defaultFirstByteTimeout = 300 * time.Second
-	totalTimeout            = 10 * time.Minute
-	maxBodyBytes            = 32 << 20
+	// defaultStreamIdleTimeout 是流式响应「块间空闲」的上限。
+	//
+	// @remarks 只有首字节超时不够：上游可能已经吐了第一块然后卡死，那会一直挂到
+	// totalTimeout（10 分钟）。LiteLLM 的 stream_timeout / Envoy 的 idle_timeout
+	// 都是这个语义——每收到一块就重新计时，超时就判定上游失速。
+	defaultStreamIdleTimeout = 120 * time.Second
+	totalTimeout             = 10 * time.Minute
+	maxBodyBytes             = 32 << 20
 )
 
 // SetFirstByteTimeout 覆盖等待上游首字节的上限。
@@ -78,18 +86,26 @@ func (r *Router) SetFirstByteTimeout(d time.Duration) {
 	}
 }
 
+// SetStreamIdleTimeout 覆盖流式响应块间空闲的上限。
+func (r *Router) SetStreamIdleTimeout(d time.Duration) {
+	if d > 0 {
+		r.streamIdleTimeout = d
+	}
+}
+
 // New 构造路由。
 func New(cfg modelcfg.Config, token string, metrics Metrics, log *slog.Logger) *Router {
 	if log == nil {
 		log = slog.Default()
 	}
 	router := &Router{
-		token:            token,
-		metrics:          metrics,
-		log:              log,
-		client:           &http.Client{},
-		circuits:         map[string]*circuit{},
-		firstByteTimeout: defaultFirstByteTimeout,
+		token:             token,
+		metrics:           metrics,
+		log:               log,
+		client:            &http.Client{},
+		circuits:          map[string]*circuit{},
+		firstByteTimeout:  defaultFirstByteTimeout,
+		streamIdleTimeout: defaultStreamIdleTimeout,
 	}
 	router.cfg.Store(cfg)
 	return router
@@ -230,7 +246,7 @@ func (r *Router) handleChat(w http.ResponseWriter, req *http.Request) {
 		upstreamBody, _ := json.Marshal(payload)
 
 		if stream {
-			failed, errMsg := r.tryStream(ctx, w, req, provider, model, upstreamBody, route.Name, attempts, started)
+			failed, committed, errMsg := r.tryStream(ctx, w, req, provider, model, upstreamBody, route.Name, attempts, started)
 			if !failed {
 				circuit.success(time.Since(started).Milliseconds())
 				r.metricsAdd(route.Name, model.ID, started)
@@ -242,7 +258,21 @@ func (r *Router) handleChat(w http.ResponseWriter, req *http.Request) {
 				return
 			}
 			circuit.failure(route.Circuit.Failures, time.Duration(route.Circuit.CooldownSeconds)*time.Second, errMsg, time.Since(started).Milliseconds())
+			if committed {
+				// 响应头已经发出，换候选只会破坏协议（重复 200／错乱的事件流）。
+				// 这里给客户端留了 SSE 错误帧，直接结束。
+				r.log.Warn("stream failed after response committed", "route", route.Name, "model", model.Model, "error", errMsg)
+				return
+			}
 			lastErr = errMsg
+			// 候选间退避：立即重打下一家会在上游偶发故障时放大压力。
+			if backoff := time.Duration(route.Retry.BackoffMS) * time.Millisecond; backoff > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(backoff):
+				}
+			}
 		} else {
 			respBody, status, err := r.tryJSON(ctx, provider, model, upstreamBody)
 			if err != nil {
@@ -350,7 +380,7 @@ func (r *Router) tryJSON(ctx context.Context, provider modelcfg.Provider, model 
 // 带图请求全部报「候选处于熔断冷却中」）。
 const errClientCanceled = "客户端已取消"
 
-func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http.Request, provider modelcfg.Provider, model modelcfg.Model, body []byte, route string, attempts int, started time.Time) (bool, string) {
+func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http.Request, provider modelcfg.Provider, model modelcfg.Model, body []byte, route string, attempts int, started time.Time) (failed bool, committed bool, errMsg string) {
 	// 整体只受 totalTimeout 约束；首字节超时用独立看门狗。
 	//
 	// @remarks 旧实现把 firstByteTimeout 套在整个请求上，等于给整段流式响应
@@ -367,7 +397,7 @@ func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http
 	defer guard.Stop()
 	upstream, err := http.NewRequestWithContext(reqCtx, http.MethodPost, strings.TrimRight(provider.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return true, err.Error()
+		return true, false, err.Error()
 	}
 	upstream.Header.Set("Content-Type", "application/json")
 	if provider.APIKey != "" {
@@ -377,14 +407,14 @@ func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http
 	if err != nil {
 		if ctx.Err() != nil {
 			r.record(route, model.ID, "canceled", time.Since(started).Milliseconds())
-			return true, errClientCanceled
+			return true, false, errClientCanceled
 		}
 		if firstByteTimeout.Load() {
 			r.record(route, model.ID, "first_byte", time.Since(started).Milliseconds())
-			return true, fmt.Sprintf("上游 %s 内未返回首字节", r.firstByteTimeout)
+			return true, false, fmt.Sprintf("上游 %s 内未返回首字节", r.firstByteTimeout)
 		}
 		r.record(route, model.ID, "error", time.Since(started).Milliseconds())
-		return true, err.Error()
+		return true, false, err.Error()
 	}
 	if resp.StatusCode >= 400 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
@@ -392,9 +422,9 @@ func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http
 		retry := retryableStatus(resp.StatusCode)
 		r.record(route, model.ID, "http_error", time.Since(started).Milliseconds())
 		if retry {
-			return true, fmt.Sprintf("上游 %d：%s", resp.StatusCode, truncate(string(raw), 200))
+			return true, false, fmt.Sprintf("上游 %d：%s", resp.StatusCode, truncate(string(raw), 200))
 		}
-		return true, fmt.Sprintf("上游 %d（不可重试）：%s", resp.StatusCode, truncate(string(raw), 200))
+		return true, false, fmt.Sprintf("上游 %d（不可重试）：%s", resp.StatusCode, truncate(string(raw), 200))
 	}
 
 	reader := bufio.NewReader(resp.Body)
@@ -402,13 +432,13 @@ func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http
 		resp.Body.Close()
 		if ctx.Err() != nil {
 			r.record(route, model.ID, "canceled", time.Since(started).Milliseconds())
-			return true, errClientCanceled
+			return true, false, errClientCanceled
 		}
 		firstByteTimeout.Store(true)
 		r.record(route, model.ID, "first_byte", time.Since(started).Milliseconds())
-		return true, "首字节前失败：" + err.Error()
+		return true, false, "首字节前失败：" + err.Error()
 	}
-	// 首字节已到，后续只受 totalTimeout 约束。
+	// 首字节已到：撤掉首字节看门狗，改为「块间空闲」看门狗。
 	guard.Stop()
 
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -419,10 +449,23 @@ func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http
 	w.WriteHeader(http.StatusOK)
 	flusher, _ := w.(http.Flusher)
 	buf := make([]byte, 32*1024)
+
+	// 块间空闲看门狗：每收到一块就重置。上游吐完首块后卡死时，
+	// 不能一直挂到 totalTimeout，否则客户端只能干等 10 分钟。
+	var stalled atomic.Bool
+	idle := time.AfterFunc(r.streamIdleTimeout, func() {
+		stalled.Store(true)
+		_ = resp.Body.Close()
+	})
+	defer idle.Stop()
+
+	clientGone := false
 	for {
 		n, err := reader.Read(buf)
 		if n > 0 {
+			idle.Reset(r.streamIdleTimeout)
 			if _, werr := w.Write(buf[:n]); werr != nil {
+				clientGone = true
 				break
 			}
 			if flusher != nil {
@@ -434,11 +477,37 @@ func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http
 		}
 	}
 	resp.Body.Close()
-	r.record(route, model.ID, "ok", time.Since(started).Milliseconds())
+
+	// 响应头早已发出，无法再换候选或改状态码。此时必须给客户端一个
+	// 明确的中途失败信令，否则它只看到「没有 finish_reason 的流」——
+	// pi 会把它当成 error 且无从判断原因。
+	if stalled.Load() {
+		r.record(route, model.ID, "stream_idle", time.Since(started).Milliseconds())
+		writeStreamError(w, flusher, fmt.Sprintf("上游超过 %s 没有输出新数据", r.streamIdleTimeout))
+		return true, true, fmt.Sprintf("流式响应中途空闲超过 %s", r.streamIdleTimeout)
+	}
+	if !clientGone {
+		r.record(route, model.ID, "ok", time.Since(started).Milliseconds())
+	}
 	if attempts > 1 {
 		r.metrics.Inc("model_router_fallbacks_total", map[string]string{"route": route})
 	}
-	return false, ""
+	return false, true, ""
+}
+
+// writeStreamError 在响应已开始后补一个可读的 SSE 错误帧并收尾。
+//
+// @remarks OpenAI 兼容客户端（pi 在内）遇到没有 finish_reason 的流只会报
+// 含糊的 error；显式发一帧错误 + [DONE] 才能让调用方知道是上游失速。
+func writeStreamError(w http.ResponseWriter, flusher http.Flusher, message string) {
+	payload, _ := json.Marshal(map[string]any{
+		"error": map[string]any{"message": message, "type": "upstream_stream_error"},
+	})
+	_, _ = w.Write([]byte("data: " + string(payload) + "\n\n"))
+	_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	if flusher != nil {
+		flusher.Flush()
+	}
 }
 
 func (r *Router) circuitFor(route, candidate string) *circuit {

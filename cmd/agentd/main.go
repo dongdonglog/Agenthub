@@ -203,6 +203,9 @@ func run() int {
 	if secs := cfg.Agent.FirstByteTimeoutSeconds; secs > 0 {
 		router.SetFirstByteTimeout(time.Duration(secs) * time.Second)
 	}
+	if secs := cfg.Agent.StreamIdleTimeoutSeconds; secs > 0 {
+		router.SetStreamIdleTimeout(time.Duration(secs) * time.Second)
+	}
 	if err := router.Start(); err != nil {
 		logger.Error("model router start failed", "error", err)
 		return 1

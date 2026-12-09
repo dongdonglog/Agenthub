@@ -168,6 +168,7 @@ curl -s https://open.feishu.cn/open-apis/bot/v3/info -H "Authorization: Bearer $
 | `AGENTHUB_OUTBOUND_QPS` | `0` | 跨会话共享出站消息速率；0 不限 |
 | `AGENTHUB_BUSINESS_TIMEZONE` | `Asia/Shanghai` | 会话跨天自动换代使用的业务时区 |
 | `AGENTHUB_MODEL_FIRST_BYTE_TIMEOUT_SECONDS` | `300` | 等待模型首字节的上限；推理模型首字节慢，过小会把模型误判为故障并触发熔断 |
+| `AGENTHUB_MODEL_STREAM_IDLE_TIMEOUT_SECONDS` | `120` | 流式响应块间最长静默；超过即判定上游失速，先给客户端补错误帧与 `[DONE]` 再收尾 |
 | `AGENTHUB_AIOPS_ENABLED` | `false` | 启用 Alertmanager 告警入口 |
 | `AGENTHUB_AIOPS_TOKEN` | 空 | 告警 webhook Bearer token |
 | `AGENTHUB_AIOPS_CHAT_ID` | 空 | 事故诊断投递的飞书群 ID |

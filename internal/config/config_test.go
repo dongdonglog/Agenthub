@@ -233,6 +233,9 @@ func TestFirstByteTimeoutDefaultsAndValidation(t *testing.T) {
 	if got := load().Agent.FirstByteTimeoutSeconds; got != 300 {
 		t.Fatalf("默认首字节超时 = %d，期望 300", got)
 	}
+	if got := load().Agent.StreamIdleTimeoutSeconds; got != 120 {
+		t.Fatalf("默认块间空闲超时 = %d，期望 120", got)
+	}
 	cfg := load()
 	cfg.Agent.FirstByteTimeoutSeconds = -1
 	if err := cfg.Validate(); err == nil {
