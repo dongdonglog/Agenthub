@@ -220,6 +220,11 @@ type AgentConfig struct {
 	SystemPrompt string `yaml:"system_prompt"`
 	// SkillsDir 是 Markdown 技能目录。
 	SkillsDir string `yaml:"skills_dir"`
+	// FirstByteTimeoutSeconds 是等待上游模型返回首字节的上限。
+	//
+	// @remarks 推理模型在「长系统提示 + 大量工具 + 图片」时首字节可能远超 90s，
+	// 超时会被判为模型故障并触发熔断，表现为「pi 运行失败: error」。
+	FirstByteTimeoutSeconds int `yaml:"first_byte_timeout_seconds"`
 }
 
 // LogConfig 是日志配置。
@@ -293,9 +298,10 @@ func defaults() Config {
 			RequireMention: true,
 		},
 		Agent: AgentConfig{
-			Provider: "openai",
-			Model:    "gpt-4.1-mini",
-			BaseURL:  "https://api.openai.com/v1",
+			FirstByteTimeoutSeconds: 300,
+			Provider:                "openai",
+			Model:                   "gpt-4.1-mini",
+			BaseURL:                 "https://api.openai.com/v1",
 		},
 		Log: LogConfig{Level: "info", Format: "json"},
 	}
@@ -391,6 +397,7 @@ func applyEnv(cfg *Config) {
 	setStr(&cfg.Agent.APIKey, "AGENTHUB_AGENT_API_KEY")
 	setStr(&cfg.Agent.SystemPrompt, "AGENTHUB_AGENT_SYSTEM_PROMPT")
 	setStr(&cfg.Agent.SkillsDir, "AGENTHUB_AGENT_SKILLS_DIR")
+	setInt(&cfg.Agent.FirstByteTimeoutSeconds, "AGENTHUB_MODEL_FIRST_BYTE_TIMEOUT_SECONDS")
 	setStr(&cfg.Log.Level, "AGENTHUB_LOG_LEVEL")
 	setStr(&cfg.Log.Format, "AGENTHUB_LOG_FORMAT")
 }
@@ -474,6 +481,9 @@ func (c *Config) Validate() error {
 	}
 	if c.OutboundQPS < 0 {
 		return errors.New("outbound_qps 不能为负数")
+	}
+	if c.Agent.FirstByteTimeoutSeconds < 0 {
+		return errors.New("first_byte_timeout_seconds 不能为负数")
 	}
 	if c.BusinessTimezone != "" {
 		if _, err := time.LoadLocation(c.BusinessTimezone); err != nil {

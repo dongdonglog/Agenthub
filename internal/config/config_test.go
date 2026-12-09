@@ -217,3 +217,25 @@ func TestBusinessTimezoneValidated(t *testing.T) {
 		t.Fatalf("空时区应合法（回落到 Asia/Shanghai）: %v", err)
 	}
 }
+
+// TestFirstByteTimeoutDefaultsAndValidation 守住首字节超时的默认值与校验。
+//
+// @remarks 90s 对推理模型太紧（实测 gpt-6.2-sol 在长提示+工具+图片时超过 90s
+// 未出首字节），默认放宽到 300s；负数应被拒绝。
+func TestFirstByteTimeoutDefaultsAndValidation(t *testing.T) {
+	load := func() *config.Config {
+		cfg, err := config.Load("")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		return cfg
+	}
+	if got := load().Agent.FirstByteTimeoutSeconds; got != 300 {
+		t.Fatalf("默认首字节超时 = %d，期望 300", got)
+	}
+	cfg := load()
+	cfg.Agent.FirstByteTimeoutSeconds = -1
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("负数应被拒绝")
+	}
+}

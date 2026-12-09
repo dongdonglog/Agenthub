@@ -363,3 +363,107 @@ func TestClientCancelDoesNotTripCircuit(t *testing.T) {
 		}
 	}
 }
+
+// TestFirstByteTimeoutCountsAsFailure 守住「上游首字节超时要算故障」。
+//
+// @remarks 慢模型必须能被熔断摘掉；如果把它当成客户端取消而静默返回，
+// pi 会收到空响应并报无意义的「error」，问题被掩盖。
+func TestFirstByteTimeoutCountsAsFailure(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(600 * time.Millisecond)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		_, _ = io.WriteString(w, "data: late\n\n")
+	}))
+	defer slow.Close()
+	bad := upstream(t, 500, `{"error":"boom"}`)
+	_ = bad
+	router, _ := newRouter(t, []*httptest.Server{slow}, 1)
+	router.SetFirstByteTimeout(100 * time.Millisecond)
+
+	resp := chat(t, router, true)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("首字节超时应返回 502，实际 %d", resp.StatusCode)
+	}
+
+	// 阈值 1，一次超时后就应处于熔断
+	open := false
+	for _, item := range router.Health() {
+		if item.Open {
+			open = true
+		}
+	}
+	if !open {
+		t.Fatal("上游首字节超时应计入熔断，否则慢模型永远不会被摘掉")
+	}
+}
+
+// TestClientCancelKeepsCircuitClosed 确认客户端取消仍然不算故障（与超时区分）。
+func TestClientCancelKeepsCircuitClosed(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(2 * time.Second)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		_, _ = io.WriteString(w, "data: late\n\n")
+	}))
+	defer slow.Close()
+	router, _ := newRouter(t, []*httptest.Server{slow}, 1)
+	router.SetFirstByteTimeout(5 * time.Second)
+
+	for i := 0; i < 3; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+		body := `{"model":"main","messages":[{"role":"user","content":"hi"}],"stream":true}`
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, router.URL()+"/chat/completions", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok")
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+		cancel()
+	}
+	for _, item := range router.Health() {
+		if item.Open {
+			t.Fatalf("客户端取消不应触发熔断，候选 %s 冷却中", item.Candidate)
+		}
+	}
+}
+
+// TestFirstByteTimeoutDoesNotCapWholeStream 守住「首字节时限不能约束整段流」。
+//
+// @remarks 钉死的坑：旧实现把 firstByteTimeout 套在整个请求上，等于给流式响应
+// 设了硬上限。推理模型带图 + 大量工具时总耗时超过 90s，流被腰斩，pi 收到
+// 「Stream ended without finish_reason」后报 error（线上 durationMs 稳定 90,0xx）。
+func TestFirstByteTimeoutDoesNotCapWholeStream(t *testing.T) {
+	streamSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		// 首字节立刻给，证明首字节很快
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"思\"}}]}\n\n")
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		// 但整段流要跑 400ms，远超首字节时限
+		time.Sleep(400 * time.Millisecond)
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+	}))
+	defer streamSrv.Close()
+
+	router, _ := newRouter(t, []*httptest.Server{streamSrv}, 3)
+	router.SetFirstByteTimeout(120 * time.Millisecond)
+
+	resp := chat(t, router, true)
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("首字节很快时不应失败，status=%d body=%s", resp.StatusCode, raw)
+	}
+	if !strings.Contains(string(raw), "finish_reason") {
+		t.Fatalf("流应完整结束（含 finish_reason），实际 %s", raw)
+	}
+}

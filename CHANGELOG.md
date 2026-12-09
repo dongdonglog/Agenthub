@@ -48,6 +48,16 @@
 
 ### Fixed
 
+- **流式响应不再被首字节超时腰斩（含图请求报 `pi 运行失败: error` 的根因）**。
+  `tryStream` 把 `firstByteTimeout`（90s）套在**整个请求**上，等于给流式响应设了硬上限：
+  推理模型带图 + 28 个工具 + 长上下文时总耗时经常超过 90s，流被截断，pi 收到
+  「Stream ended without finish_reason」后报 `pi 运行失败: error`。线上四条失败记录
+  的 `durationMs` 稳定在 90,0xx 就是铁证。现在首字节用独立看门狗（`firstByteTimeout`，
+  默认放宽到 300s，可用 `AGENTHUB_MODEL_FIRST_BYTE_TIMEOUT_SECONDS` 覆盖），
+  **首字节到达后立即撤掉该限制**，整段流只受 `totalTimeout`（10min）约束。
+  实测：把首字节时限压到 2s，一段 9.5s 的流仍能完整跑完（旧实现会在 2s 处截断）。
+  同时修正超时与取消的分类——只有外层上下文取消才算客户端取消，首字节超时仍计入熔断。
+
 - **用户点「停止」不再被当成模型故障**。`tryStream` 里只要 `client.Do` 失败就调
   `circuit.failure`，其中包含请求方主动取消（`context canceled`）。于是用户点几次停止
   就把候选打进熔断冷却，之后同类请求全部立刻失败并报 `候选处于熔断冷却中`，

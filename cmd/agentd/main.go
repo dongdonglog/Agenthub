@@ -200,6 +200,9 @@ func run() int {
 	metrics := obs.NewMetrics()
 	routerToken := randomToken()
 	router := modelrouter.New(modelConfig, routerToken, metrics, logger)
+	if secs := cfg.Agent.FirstByteTimeoutSeconds; secs > 0 {
+		router.SetFirstByteTimeout(time.Duration(secs) * time.Second)
+	}
 	if err := router.Start(); err != nil {
 		logger.Error("model router start failed", "error", err)
 		return 1

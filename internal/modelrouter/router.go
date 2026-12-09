@@ -49,16 +49,34 @@ type Router struct {
 	mu       sync.Mutex
 	circuits map[string]*circuit
 
+	// firstByteTimeout 是等待上游首字节的上限，构造时可覆盖。
+	firstByteTimeout time.Duration
+
 	server   *http.Server
 	listener net.Listener
 	url      string
 }
 
 const (
-	firstByteTimeout = 90 * time.Second
-	totalTimeout     = 10 * time.Minute
-	maxBodyBytes     = 32 << 20
+	// defaultFirstByteTimeout 是等待上游首个字节的上限。
+	//
+	// @remarks 90s 对推理模型太紧：gpt-6.2-sol 在「长系统提示 + 28 个工具 + 图片」
+	// 的场景下经常 90s 还没吐第一个字节，于是每轮都被判失败、攒够阈值即熔断，
+	// 表现为「pi 运行失败: error」。默认放宽到 300s，并允许按需覆盖。
+	defaultFirstByteTimeout = 300 * time.Second
+	totalTimeout            = 10 * time.Minute
+	maxBodyBytes            = 32 << 20
 )
+
+// SetFirstByteTimeout 覆盖等待上游首字节的上限。
+//
+// @remarks 推理模型首字节慢，固定 90s 会让它们被误判成故障并熔断。
+// 传 <=0 表示保持默认。
+func (r *Router) SetFirstByteTimeout(d time.Duration) {
+	if d > 0 {
+		r.firstByteTimeout = d
+	}
+}
 
 // New 构造路由。
 func New(cfg modelcfg.Config, token string, metrics Metrics, log *slog.Logger) *Router {
@@ -66,11 +84,12 @@ func New(cfg modelcfg.Config, token string, metrics Metrics, log *slog.Logger) *
 		log = slog.Default()
 	}
 	router := &Router{
-		token:    token,
-		metrics:  metrics,
-		log:      log,
-		client:   &http.Client{},
-		circuits: map[string]*circuit{},
+		token:            token,
+		metrics:          metrics,
+		log:              log,
+		client:           &http.Client{},
+		circuits:         map[string]*circuit{},
+		firstByteTimeout: defaultFirstByteTimeout,
 	}
 	router.cfg.Store(cfg)
 	return router
@@ -227,7 +246,7 @@ func (r *Router) handleChat(w http.ResponseWriter, req *http.Request) {
 		} else {
 			respBody, status, err := r.tryJSON(ctx, provider, model, upstreamBody)
 			if err != nil {
-				if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				if ctx.Err() != nil {
 					r.record(route.Name, model.ID, "canceled", time.Since(started).Milliseconds())
 					r.log.Debug("model request canceled by client", "route", route.Name, "model", model.Model)
 					return
@@ -332,8 +351,20 @@ func (r *Router) tryJSON(ctx context.Context, provider modelcfg.Provider, model 
 const errClientCanceled = "客户端已取消"
 
 func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http.Request, provider modelcfg.Provider, model modelcfg.Model, body []byte, route string, attempts int, started time.Time) (bool, string) {
-	reqCtx, cancel := context.WithTimeout(ctx, firstByteTimeout)
+	// 整体只受 totalTimeout 约束；首字节超时用独立看门狗。
+	//
+	// @remarks 旧实现把 firstByteTimeout 套在整个请求上，等于给整段流式响应
+	// 设了 90s 上限。推理模型带图 + 大量工具时总耗时经常超过 90s，流被腰斩，
+	// pi 收到「Stream ended without finish_reason」后报 error（实测 durationMs
+	// 稳定在 90,0xx）。首字节到达后必须撤掉这个限制。
+	reqCtx, cancel := context.WithTimeout(ctx, totalTimeout)
 	defer cancel()
+	var firstByteTimeout atomic.Bool
+	guard := time.AfterFunc(r.firstByteTimeout, func() {
+		firstByteTimeout.Store(true)
+		cancel()
+	})
+	defer guard.Stop()
 	upstream, err := http.NewRequestWithContext(reqCtx, http.MethodPost, strings.TrimRight(provider.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return true, err.Error()
@@ -344,9 +375,13 @@ func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http
 	}
 	resp, err := r.client.Do(upstream)
 	if err != nil {
-		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if ctx.Err() != nil {
 			r.record(route, model.ID, "canceled", time.Since(started).Milliseconds())
 			return true, errClientCanceled
+		}
+		if firstByteTimeout.Load() {
+			r.record(route, model.ID, "first_byte", time.Since(started).Milliseconds())
+			return true, fmt.Sprintf("上游 %s 内未返回首字节", r.firstByteTimeout)
 		}
 		r.record(route, model.ID, "error", time.Since(started).Milliseconds())
 		return true, err.Error()
@@ -369,9 +404,12 @@ func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http
 			r.record(route, model.ID, "canceled", time.Since(started).Milliseconds())
 			return true, errClientCanceled
 		}
+		firstByteTimeout.Store(true)
 		r.record(route, model.ID, "first_byte", time.Since(started).Milliseconds())
 		return true, "首字节前失败：" + err.Error()
 	}
+	// 首字节已到，后续只受 totalTimeout 约束。
+	guard.Stop()
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
