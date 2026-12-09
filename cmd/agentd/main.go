@@ -126,6 +126,12 @@ func run() int {
 	} else if copied > 0 {
 		logger.Info("seeded skills", "count", copied, "dir", skillsDir)
 	}
+	// 飞书 CLI 的本地配置：容器里只有 FEISHU_APP_ID/APP_SECRET，
+	// 而 lark-cli 只认 $HOME/.lark-cli/config.json，所以启动期初始化一次。
+	// 失败不阻断启动——飞书技能是增强项，缺了只是少一类工具。
+	if err := pi.EnsureLarkCLIConfig(context.Background(), cfg.Feishu.AppID, cfg.Feishu.AppSecret); err != nil {
+		logger.Warn("初始化飞书 CLI 配置失败，飞书技能将不可用", "error", err)
+	}
 
 	var ch channel.Channel
 	var dt *dingtalk.Channel
@@ -305,6 +311,14 @@ func run() int {
 		if _, err := os.Stat("pi-package"); err == nil {
 			piPackageDir = "pi-package"
 		}
+	}
+	// 飞书技能随镜像从 lark-cli 导出，放进管理台读取的技能目录，
+	// 这样页面上能看见、也能按 Profile 裁剪。只补缺失项：
+	// 管理台改过或删除过的技能不会被镜像里的版本覆盖。
+	if merged, err := agent.MergeSkills(filepath.Join(piPackageDir, "skills-lark"), filepath.Join(piAgentDir, "skills")); err != nil {
+		logger.Warn("合并飞书技能失败", "error", err)
+	} else if merged > 0 {
+		logger.Info("已合并飞书技能", "count", merged)
 	}
 	extensions := []string{}
 	skillDirs := []string{}

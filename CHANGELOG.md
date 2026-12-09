@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- **接入飞书 25 个官方技能，pi 现在能读飞书文档/多维表格/群成员/任务**。镜像内安装
+  `@larksuite/cli`，构建时把 CLI 内建的 25 个 `lark-*` 技能导出到
+  `pi-package/skills-lark`（不在仓库里存副本，换 CLI 版本重新导出即可），启动时
+  **合并进管理台读取的技能目录**（只补缺失项，不覆盖管理台改过的版本），因此页面上
+  能看见、也能按 Profile 裁剪。启动时还用 `FEISHU_APP_ID/APP_SECRET` 自动初始化
+  `$HOME/.lark-cli/config.json`，凭据经 stdin 传入不出现在进程列表；没装 CLI 或
+  没配凭据时静默跳过，不阻断启动。实测页面可见 50 个技能（25 运维 + 25 飞书），
+  pi 能列出全部 lark 技能并读到「QMNN业务群」。
+- **lark-cli 写权限护栏**：只有文档（doc/docs/wiki/markdown）与任务（task）域允许写，
+  其余域一律只读。原因是 lark-cli 能直接发消息、改多维表格、建群，而 AgentHub 的约定是
+  写操作走 `request_approval` 审批通路；若放任 CLI 写入，审批与审计就形同虚设。
+  护栏替换 `/usr/local/bin/lark-cli`，真实二进制放在 `lark-cli-real`。实测 pi 尝试在群里
+  发消息被拦截且未产生任何消息。**注意**：这是策略层拦截，不是权限边界——真正的边界是
+  飞书应用开通的 scope，两者应同时收紧。
+
 ### Changed
 
 - **主力模型换成 MiniMax M4，`deepseek-v4.1-flash` 退为 fallback**。

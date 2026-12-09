@@ -58,6 +58,27 @@ docker run --rm -p 127.0.0.1:8787:8787 --env-file .env agenthub:dev
 
 群聊还需要把机器人拉进群，并确认 `FEISHU_ALLOWED_USERS` / `FEISHU_ALLOWED_CHATS` 白名单。
 
+### 3.1.1 飞书技能需要另外开权限
+
+镜像内置了 `lark-cli` 与 25 个官方 `lark-*` 技能，pi 因此能读文档、多维表格、群成员，
+并在**文档与任务域**写入。但这只是「有工具」——能不能用取决于应用开通的 scope：
+
+| 想做的事 | 需要开通的 scope（示例） |
+|---|---|
+| 读群列表 / 群成员 / 历史消息 | `im:chat:readonly`、`im:message:readonly` |
+| 读云文档 | `docx:document:readonly`、`wiki:wiki:readonly` |
+| 写云文档 | `docx:document`、`docx:document:create` |
+| 读写多维表格 | `bitable:app`、`bitable:app:readonly` |
+| 读任务 | `task:task:readonly` |
+
+未开通时 CLI 会返回 `99991672` 并给出可直接点开的 `console_url`，按提示补权限后
+**重新发布应用**才生效。注意 bot 身份只能访问机器人自己的资源：查用户个人日历、
+个人云空间会返回**空结果而不是报错**，别把「空」当成「没有数据」。
+
+写操作还有一层护栏（见 `pi-package/scripts/lark-cli-guard.sh`）：只有文档与任务域放行写入，
+发消息、改多维表格、建群等一律阻断并提示走审批。这是策略约束，不是权限边界——
+真正的权限边界是应用 scope，两者应当同时收紧，不要只依赖其中一层。
+
 ### 3.2 取机器人 open_id
 
 ```bash

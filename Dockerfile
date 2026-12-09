@@ -53,11 +53,27 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && npm install --global "@earendil-works/pi-coding-agent@${PI_VERSION}" \
     && npm cache clean --force
+# 飞书 CLI：让 pi 能读文档/多维表格/群成员，并在文档与任务域内写入。
+# 技能内容编译在 CLI 内，构建时导出成 pi 认的目录结构，避免在仓库里存副本。
+# 导出的技能单独放 skills-lark，与仓库里的 sre-oncall 等分开，便于审计来源。
+ARG LARK_CLI_VERSION=1.0.100
+RUN npm install --global "@larksuite/cli@${LARK_CLI_VERSION}" \
+    && rm -rf /root/.npm
 WORKDIR /app
 COPY --from=build /out/agentd /app/agentd
 COPY --from=build /out/agenthub-ops-mcp /app/agenthub-ops-mcp
 COPY migrations /app/migrations
 COPY pi-package /app/pi-package
+# 导出飞书技能，并把 CLI 换成带写权限护栏的包装。
+# 技能先落在 /app/pi-package/skills-lark，agentd 启动时合并进管理台读取的技能目录
+# （只补缺失项），这样页面上能看见、也能按 Profile 裁剪。
+COPY scripts/export-lark-skills.py /tmp/export-lark-skills.py
+RUN python3 /tmp/export-lark-skills.py /app/pi-package/skills-lark \
+    && test -f /app/pi-package/skills-lark/lark-doc/SKILL.md \
+    && test -f /app/pi-package/skills-lark/lark-im/SKILL.md \
+    && rm -f /tmp/export-lark-skills.py \
+    && mv /usr/local/bin/lark-cli /usr/local/bin/lark-cli-real \
+    && install -m 0755 /app/pi-package/scripts/lark-cli-guard.sh /usr/local/bin/lark-cli
 COPY examples/mcp /app/examples/mcp
 COPY --from=build --chown=node:node /out/data /data
 RUN mkdir -p /data/home /data/glab /data/gh && chown -R node:node /data
