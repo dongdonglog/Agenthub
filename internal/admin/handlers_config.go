@@ -3,11 +3,14 @@ package admin
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/moying/agenthub/internal/agent"
+	"github.com/moying/agenthub/internal/channel"
 	"github.com/moying/agenthub/internal/core"
 	"github.com/moying/agenthub/internal/modelcfg"
 	"github.com/moying/agenthub/internal/modelrouter"
@@ -102,6 +105,9 @@ func (s *Server) handleModelTest(rw http.ResponseWriter, r *http.Request) {
 	writeJSON(rw, http.StatusOK, map[string]any{"status": "ok", "route": body.Route})
 }
 
+// adminTestAttachmentLimit 限制测试附件的体积，避免把大文件塞进提示词。
+const adminTestAttachmentLimit = 10 << 20
+
 func (s *Server) handleTest(rw http.ResponseWriter, r *http.Request) {
 	if s.opts.Agent == nil {
 		writeError(rw, http.StatusServiceUnavailable, "执行器未就绪")
@@ -109,6 +115,16 @@ func (s *Server) handleTest(rw http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Text string `json:"text"`
+		// Attachments 是可选的本地文件，用于验证带图/带附件的链路。
+		//
+		// @remarks 管理台原本只能测纯文本，出问题时要靠真实用户发消息才能复现。
+		// 支持传入容器内已存在的文件，就能拿当初失败的那张图直接回归。
+		Attachments []struct {
+			Path string `json:"path"`
+			Name string `json:"name"`
+			Kind string `json:"kind"`
+			Mime string `json:"mime"`
+		} `json:"attachments"`
 	}
 	if err := decode(r, &body); err != nil {
 		writeError(rw, http.StatusBadRequest, err.Error())
@@ -118,12 +134,43 @@ func (s *Server) handleTest(rw http.ResponseWriter, r *http.Request) {
 		writeError(rw, http.StatusBadRequest, "内容不能为空")
 		return
 	}
+	attachments := make([]channel.Attachment, 0, len(body.Attachments))
+	for _, item := range body.Attachments {
+		path := strings.TrimSpace(item.Path)
+		if path == "" {
+			continue
+		}
+		if !filepath.IsAbs(path) {
+			writeError(rw, http.StatusBadRequest, "附件必须是容器内的绝对路径")
+			return
+		}
+		info, statErr := os.Stat(path)
+		if statErr != nil || info.IsDir() {
+			writeError(rw, http.StatusBadRequest, "附件不存在或不是文件："+path)
+			return
+		}
+		if info.Size() > adminTestAttachmentLimit {
+			writeError(rw, http.StatusBadRequest, "附件超过 10MB 上限")
+			return
+		}
+		kind := item.Kind
+		if kind == "" {
+			kind = "image"
+		}
+		name := item.Name
+		if name == "" {
+			name = filepath.Base(path)
+		}
+		attachments = append(attachments, channel.Attachment{
+			Kind: kind, Name: name, Path: path, Mime: item.Mime, Size: info.Size(),
+		})
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
 	start := time.Now()
 	out, err := s.opts.Agent.Run(ctx, agent.Input{
 		ConversationID: "admin-test",
-		Messages:       []agent.Message{{ID: "admin-test", Text: body.Text}},
+		Messages:       []agent.Message{{ID: "admin-test", Text: body.Text, Attachments: attachments}},
 	})
 	if err != nil {
 		writeError(rw, http.StatusBadGateway, err.Error())

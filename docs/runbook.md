@@ -235,6 +235,14 @@ curl -s https://open.feishu.cn/open-apis/bot/v3/info -H "Authorization: Bearer $
 
 默认监听 `127.0.0.1:8788`，页面入口 `/admin/`，API 前缀 `/admin/api/v1`。
 
+排障时可先用测试接口验证执行器：`POST /admin/api/v1/test`。`text` 是提示词，
+`attachments` 可选传容器内已存在的文件（绝对路径，≤10MB），用来复现带图/带附件的链路：
+
+```json
+{"text":"看这张图说明问题","attachments":[{"path":"/data/attachments/<msg>/<file>.jpg","kind":"image"}]}
+```
+
+
 - 技能与 MCP 配置分别保存到 `<数据目录>/skills/*.md` 与 `<数据目录>/mcp.yaml`；
 - 管理面没有内置登录，远端访问必须经网关或 SSH 隧道（`ssh -L 8788:127.0.0.1:8788`）；
 - 修改模型与飞书配置仍走 `.env`，重启生效。
