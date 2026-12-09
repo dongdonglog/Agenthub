@@ -883,16 +883,25 @@ func startFeishu(ctx context.Context, cfg *config.Config, logger *slog.Logger, s
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			for _, info := range engine.SessionInfos() {
-				if info.ChatName != "" || info.UserName != "" {
-					continue
-				}
 				parts := strings.SplitN(info.ID, ":", 3)
 				if len(parts) != 3 {
 					continue
 				}
-				chatName, _, err := client.ChatInfo(ctx, parts[1])
+				chatName, chatKind, err := client.ChatInfo(ctx, parts[1])
 				if err != nil {
 					logger.Debug("feishu chat info failed", "chat", parts[1], "error", err)
+				}
+				// 会话类型必须回填：飞书事件不带类型时，历史私聊会被判成 unknown。
+				if chatKind != "" {
+					engine.SetChatKind(info.ID, chatKind)
+					if journal != nil {
+						if _, err := journal.UpdateChatKind(ctx, info.ID, chatKind); err != nil {
+							logger.Debug("update chat kind failed", "error", err)
+						}
+					}
+				}
+				if info.ChatName != "" && info.UserName != "" {
+					continue // 展示名已齐，无需再查
 				}
 				userName, err := client.UserName(ctx, parts[2])
 				if err != nil {

@@ -506,11 +506,15 @@ func (e *Engine) Submit(ctx context.Context, in channel.Inbound) (bool, error) {
 		ToolAllow:      in.ToolAllow,
 		SenderOpenID:   in.Sender.OpenID,
 		SenderName:     in.Sender.Name,
-		Text:           in.Text,
-		MsgType:        in.MsgType,
-		Status:         "queued",
-		Attachments:    in.Attachments,
-		CreatedAt:      e.now(),
+		// ChatKind 必须落到消息上：SessionInfos 靠它区分群聊/私聊。
+		// 以前只在内存里，重启后一律退化成 unknown，私聊会话会被当成
+		// 内部会话从管理台隐藏。
+		ChatKind:    in.Chat.Kind,
+		Text:        in.Text,
+		MsgType:     in.MsgType,
+		Status:      "queued",
+		Attachments: in.Attachments,
+		CreatedAt:   e.now(),
 	}
 	e.messages[msg.ID] = msg
 	e.dedupe[dedupeKey] = msg.ID
@@ -529,6 +533,14 @@ func (e *Engine) Submit(ctx context.Context, in channel.Inbound) (bool, error) {
 		case !inserted:
 			e.dropMessage(conv, dedupeKey, msg.ID)
 			return false, nil
+		}
+		// 记录展示名：管理台会话列表靠它显示「群聊 · XXX / 私聊 · 张三」。
+		// 此前 SaveIdentity 没有任何调用者，重启后所有会话都只剩 ID。
+		if in.Chat.Name != "" || in.Sender.Name != "" {
+			e.SetIdentity(conv, in.Chat.Name, in.Sender.Name)
+			if err := e.journal.SaveIdentity(ctx, conv, in.Chat.Name, in.Sender.Name); err != nil {
+				e.log.Warn("persist identity failed", "error", err, "conversation", conv)
+			}
 		}
 	}
 	return true, nil

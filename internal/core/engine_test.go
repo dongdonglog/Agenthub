@@ -631,7 +631,9 @@ func TestProfileBindingSticksPerGeneration(t *testing.T) {
 func TestSessionInfosDisplayName(t *testing.T) {
 	eng := newEngine(t, &captureChannel{}, agent.Echo{})
 	ctx := context.Background()
-	if _, err := eng.Submit(ctx, inbound("om_id", "hi")); err != nil {
+	in := inbound("om_id", "hi")
+	in.Chat.Kind = "group" // 群聊才谈得上群名
+	if _, err := eng.Submit(ctx, in); err != nil {
 		t.Fatal(err)
 	}
 	if err := eng.Flush(ctx); err != nil {
@@ -645,6 +647,36 @@ func TestSessionInfosDisplayName(t *testing.T) {
 	}
 	if infos[0].DisplayName != "群聊 · 运维群 · 张三" || infos[0].Messages != 2 {
 		t.Fatalf("info = %+v", infos[0])
+	}
+}
+
+// TestSessionInfosShowsPrivateChat 守住「私聊会话不能被当成内部会话隐藏」。
+//
+// @remarks 钉死的坑：飞书事件不带群名/用户名，此前用「没有展示名」判定内部会话，
+// 真实用户的私聊因此在管理台默认列表里消失，用户侧表现就是
+// 「我明明在私聊，页面上看不到这个人」。
+func TestSessionInfosShowsPrivateChat(t *testing.T) {
+	eng := newEngine(t, &captureChannel{}, agent.Echo{})
+	ctx := context.Background()
+	if _, err := eng.Submit(ctx, inbound("om_p2p", "私聊一句")); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	infos := eng.SessionInfos()
+	if len(infos) != 1 {
+		t.Fatalf("infos = %+v", infos)
+	}
+	info := infos[0]
+	if info.Internal {
+		t.Fatal("私聊会话不应被标记为内部会话（会在管理台被过滤掉）")
+	}
+	if info.Kind != "p2p" {
+		t.Fatalf("会话类型 = %q，期望 p2p", info.Kind)
+	}
+	if strings.Contains(info.DisplayName, "未知") {
+		t.Fatalf("展示名不应退化: %q", info.DisplayName)
 	}
 }
 

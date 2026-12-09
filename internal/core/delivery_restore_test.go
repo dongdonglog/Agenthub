@@ -130,9 +130,17 @@ func TestClaimedLeaseRetriesAfterExpiry(t *testing.T) {
 	if ch.count() != 1 {
 		t.Fatalf("claimed 过期应重试一次，实际 %d", ch.count())
 	}
+	// 投递与状态回写不在同一瞬间完成：看到通道发出后状态可能还在 sending，
+	// 因此轮询等待终态，避免用例偶发失败。
 	var state string
-	if err := db.Pool().QueryRow(ctx, `SELECT state FROM delivery_state WHERE idempotency_key = 'run_claimed:result'`).Scan(&state); err != nil {
-		t.Fatal(err)
+	for time.Now().Before(deadline) {
+		if err := db.Pool().QueryRow(ctx, `SELECT state FROM delivery_state WHERE idempotency_key = 'run_claimed:result'`).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		if state == "sent" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if state != "sent" {
 		t.Fatalf("state = %s, want sent", state)

@@ -175,6 +175,23 @@ func (e *Engine) SetIdentity(conv, chatName, userName string) {
 }
 
 // SessionInfos 返回带展示名的会话列表。
+// SetChatKind 把内存中某会话的消息类型补齐。
+//
+// @remarks 与 Journal.UpdateChatKind 配套：启动回填从飞书拿到 p2p/group 后，
+// 管理台立刻能正确分类，不必等会话下一条消息。
+func (e *Engine) SetChatKind(conv, kind string) {
+	if kind == "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, m := range e.messages {
+		if m.ConversationID == conv && m.ChatKind == "" {
+			m.ChatKind = kind
+		}
+	}
+}
+
 func (e *Engine) SessionInfos() []SessionInfo {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -237,7 +254,12 @@ func (e *Engine) sessionInfoLocked(conv string, messages int, chatKind string, l
 	} else {
 		info.Kind = "unknown"
 	}
-	if info.ChatName == "" && info.UserName == "" {
+	// 只有明确的系统会话才算内部会话。
+	//
+	// @remarks 以前用「没有展示名」判定内部会话，结果真实用户的私聊
+	// （飞书事件不带群名/用户名）被当成内部会话从管理台隐藏，
+	// 用户侧表现就是「我明明在私聊，页面上看不到这个人」。
+	if strings.HasPrefix(conv, "cron:") {
 		info.Internal = true
 	}
 	if !latest.IsZero() {

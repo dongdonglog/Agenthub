@@ -29,12 +29,12 @@ func NewJournal(db *DB) *Journal {
 // SaveMessage 写入消息；重复（同会话同外部 ID）返回 false。
 func (j *Journal) SaveMessage(ctx context.Context, m *core.Message) (bool, error) {
 	tag, err := j.pool.Exec(ctx, `
-		INSERT INTO message_state (id, role, generation, trace_id, conversation_id, chat_id, external_id, sender, sender_name, text, msg_type, status, created_at, sent_by_admin, case_id, no_reply, read_only, tool_allow)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+		INSERT INTO message_state (id, role, generation, trace_id, conversation_id, chat_id, external_id, sender, sender_name, text, msg_type, status, created_at, sent_by_admin, case_id, no_reply, read_only, tool_allow, chat_kind)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 		ON CONFLICT (conversation_id, external_id) DO NOTHING`,
 		m.ID, defaultRole(m.Role), defaultGeneration(m.Generation), m.TraceID, m.ConversationID, m.ChatID, m.ExternalID, m.SenderOpenID,
 		m.SenderName, m.Text, m.MsgType, m.Status, m.CreatedAt, m.SentByAdmin,
-		m.CaseID, m.NoReply, m.ReadOnly, mustJSON(m.ToolAllow))
+		m.CaseID, m.NoReply, m.ReadOnly, mustJSON(m.ToolAllow), m.ChatKind)
 	if err != nil {
 		return false, err
 	}
@@ -531,6 +531,23 @@ func (j *Journal) LoadPriorities(ctx context.Context, limit int) (map[string]int
 	return out, rows.Err()
 }
 
+// UpdateChatKind 回填某会话的消息类型（p2p / group）。
+//
+// @remarks 只改 chat_kind 为空的历史行：老数据没有这一列，
+// 重启后管理台分不清群聊与私聊。已写准的行不动。
+func (j *Journal) UpdateChatKind(ctx context.Context, conv, kind string) (int64, error) {
+	if kind == "" {
+		return 0, nil
+	}
+	tag, err := j.pool.Exec(ctx, `
+		UPDATE message_state SET chat_kind = $2
+		WHERE conversation_id = $1 AND chat_kind = ''`, conv, kind)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // SaveIdentity 记录会话的群名与用户名。
 func (j *Journal) SaveIdentity(ctx context.Context, conv, chatName, userName string) error {
 	_, err := j.pool.Exec(ctx, `
@@ -763,7 +780,7 @@ func (j *Journal) LoadReactions(ctx context.Context, limit int) (map[string]stri
 }
 
 // messageColumns 是 message_state 的完整列，读取与写入顺序保持一致。
-const messageColumns = `id, role, generation, trace_id, conversation_id, chat_id, external_id, sender, sender_name, text, msg_type, status, created_at, sent_by_admin, case_id, no_reply, read_only, tool_allow`
+const messageColumns = `id, role, generation, trace_id, conversation_id, chat_id, external_id, sender, sender_name, text, msg_type, status, created_at, sent_by_admin, case_id, no_reply, read_only, tool_allow, chat_kind`
 
 // messageScanner 是消息行的扫描目标。
 type messageScanner interface {
@@ -779,7 +796,7 @@ func scanMessage(row messageScanner) (*core.Message, error) {
 	var tools []byte
 	if err := row.Scan(&m.ID, &m.Role, &m.Generation, &m.TraceID, &m.ConversationID, &m.ChatID,
 		&m.ExternalID, &m.SenderOpenID, &m.SenderName, &m.Text, &m.MsgType, &m.Status, &m.CreatedAt,
-		&m.SentByAdmin, &m.CaseID, &m.NoReply, &m.ReadOnly, &tools); err != nil {
+		&m.SentByAdmin, &m.CaseID, &m.NoReply, &m.ReadOnly, &tools, &m.ChatKind); err != nil {
 		return nil, err
 	}
 	if len(tools) > 0 {

@@ -546,18 +546,30 @@ func splitText(text string, limit int) []string {
 	return chunks
 }
 
-// ChatInfo 返回群名称与类型。
+// ChatInfo 返回会话名称与类型（p2p / group）。
+//
+// @remarks 飞书把会话类型放在 chat_mode 而不是 chat_type，只读后者会拿到空值，
+// 表现为「私聊在管理台分不出来」。两个字段都读，优先 chat_mode。
+// 私聊会话没有名字，因此 name 为空是正常情况。
 func (c *Client) ChatInfo(ctx context.Context, chatID string) (string, string, error) {
+	if chatID == "" {
+		return "", "", nil
+	}
 	var out struct {
 		Data struct {
 			Name     string `json:"name"`
+			ChatMode string `json:"chat_mode"`
 			ChatType string `json:"chat_type"`
 		} `json:"data"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/open-apis/im/v1/chats/"+chatID, nil, &out); err != nil {
 		return "", "", err
 	}
-	return out.Data.Name, out.Data.ChatType, nil
+	kind := out.Data.ChatMode
+	if kind == "" {
+		kind = out.Data.ChatType
+	}
+	return out.Data.Name, kind, nil
 }
 
 // UserName 返回用户姓名（需要通讯录权限；无权限时返回错误）。
