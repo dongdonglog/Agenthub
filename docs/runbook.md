@@ -84,6 +84,50 @@ docker run --rm -p 127.0.0.1:8787:8787 --env-file .env agenthub:dev
 发消息、改多维表格、建群等一律阻断并提示走审批。这是策略约束，不是权限边界——
 真正的权限边界是应用 scope，两者应当同时收紧，不要只依赖其中一层。
 
+### 3.1.2 开启告警 / 工单接入（案件与报告的来源）
+
+工作台、案件、报告三页的数据都来自 `case_item` / `incident` / `case_report`。
+**普通聊天不会产生案件，也不会产生报告**——`run.go` 只在 `CaseID != ""` 时保存
+报告。要让这三页有内容，必须打开下面两条入口之一：
+
+| 入口 | 开关 | 必填 | 端点 |
+|---|---|---|---|
+| 告警 | `AGENTHUB_AIOPS_ENABLED=true` | `AGENTHUB_AIOPS_TOKEN`、`AGENTHUB_AIOPS_CHAT_ID` | `POST /api/v1/alerts/{source}` |
+| 工单 | `AGENTHUB_SUPPORT_ENABLED=true` | `AGENTHUB_SUPPORT_TOKEN`、`AGENTHUB_SUPPORT_CHAT_ID` | `POST /api/v1/tickets` |
+
+`{source}` 取 `alertmanager` / `grafana` / `pagerduty` / `generic`。两者都用
+`Authorization: Bearer <TOKEN>` 鉴权（工单也接受 `X-Ticket-Token`）。未开启时
+对应路由**不注册**，访问会得到 405，而不是 503。
+
+Alertmanager 侧最小配置：
+
+```yaml
+receivers:
+  - name: agenthub
+    webhook_configs:
+      - url: http://<agenthub>:8787/api/v1/alerts/alertmanager
+        http_config:
+          authorization:
+            type: Bearer
+            credentials: <AGENTHUB_AIOPS_TOKEN>
+route:
+  receiver: agenthub
+```
+
+工单侧报文（`POST /api/v1/tickets`）：
+
+```json
+{"id":"T-1","title":"…","description":"…","requester":"…",
+ "priority":"low","service":"…","environment":"production","source":"selftest"}
+```
+
+实测链路：告警 POST 返回 202 → 生成 `incident` + `case_item(type=incident)` →
+启动只读诊断运行 → pi 调用 `submit_report` → `case_report(draft)` → 结果与产物
+投递到配置的会话。工单同理，`case_item(type=ticket)`。
+
+**注意**：报告只在运行**成功结束**时才落库。诊断运行如果超时被中止，pi 虽然
+已经 `submit_report`，报告仍会丢失——排查报告缺失时先看 `run_state.state`。
+
 ### 3.2 取机器人 open_id
 
 ```bash
