@@ -13,7 +13,7 @@ set -eu
 REAL="/usr/local/bin/lark-cli-real"
 
 # 允许写入的域：文档类与任务。其余域只读。
-ALLOW_WRITE="doc docs wiki markdown task"
+ALLOW_WRITE="doc docs wiki markdown task base bitable"
 
 # 写动词：命中即视为写操作。读动词（list/get/search/fetch/read/download 等）不在此列。
 WRITE_VERBS='(^|[[:space:]+_.-])(create|update|delete|patch|put|post|upload|add|remove|set|move|copy|rename|import|export|transfer|send|reply|forward|recall|subscribe|unsubscribe|pin|unpin|mute|unmute|start|stop|finish|complete|approve|reject|cancel|apply|enable|disable|grant|revoke|batch[-_]create|batch[-_]update|batch[-_]delete|batch[-_]write|add[-_]row|add[-_]rows|append|insert|write[-_]|[-_]write|clear|reset|upload[-_]|[-_]upload|create[-_]|[-_]create|update[-_]|[-_]update|delete[-_]|[-_]delete)([[:space:]]|$)'
@@ -45,7 +45,7 @@ if printf '%s' "$joined" | grep -Eq "$WRITE_VERBS"; then
   cat >&2 <<EOF
 [agentHub] 已阻断对「$domain」域的写操作。
 
-当前策略：只允许在文档（doc/docs/wiki/markdown）与任务（task）域写入。
+当前策略：只允许在文档（doc/docs/wiki/markdown）、任务（task）与多维表格（base）域写入。
 发消息、改多维表格、建群、改日历等写操作请走审批通路（request_approval），
 或者让人工在飞书里完成。读操作不受限制。
 

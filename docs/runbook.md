@@ -68,7 +68,7 @@ docker run --rm -p 127.0.0.1:8787:8787 --env-file .env agenthub:dev
 | 读群列表 / 群成员 / 历史消息 | `im:chat:readonly`、`im:message:readonly` |
 | 读云文档 | `docx:document:readonly`、`wiki:wiki:readonly` |
 | 写云文档 | `docx:document`、`docx:document:create` |
-| 读写多维表格 | `bitable:app`、`bitable:app:readonly` |
+| 读写多维表格 | `base:record:read`、`base:record:create`、`base:record:update`、`base:record:delete`（表/字段元数据另需 `base:table:read`、`base:field:read`） |
 | 读任务 | `task:task:readonly` |
 
 未开通时 CLI 会返回 `99991672` 并给出可直接点开的 `console_url`，按提示补权限后
@@ -80,9 +80,14 @@ docker run --rm -p 127.0.0.1:8787:8787 --env-file .env agenthub:dev
 （或 `contact:contact.base:readonly`）；未开通时用户名查询返回 `99991672`，
 列表仍能正确区分群聊/私聊，只是没有具体人名。
 
-写操作还有一层护栏（见 `pi-package/scripts/lark-cli-guard.sh`）：只有文档与任务域放行写入，
-发消息、改多维表格、建群等一律阻断并提示走审批。这是策略约束，不是权限边界——
+写操作还有一层护栏（见 `pi-package/scripts/lark-cli-guard.sh`）：只放行**文档**
+（doc/docs/wiki/markdown）、**任务**（task）与**多维表格**（base/bitable）四个域的写入，
+发消息、建群、改日历等一律阻断并提示走审批。这是策略约束，不是权限边界——
 真正的权限边界是应用 scope，两者应当同时收紧，不要只依赖其中一层。
+
+排查「飞书说没权限」时先分清是哪一层：护栏拦截会返回
+`[agentHub] 已阻断对「X」域的写操作`；scope 缺失则是飞书返回 `99991672` 并带
+`console_url`。两者修法完全不同（改白名单 vs 去后台开权限）。
 
 ### 3.1.2 开启告警 / 工单接入（案件与报告的来源）
 

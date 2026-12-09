@@ -81,8 +81,8 @@ func TestLarkGuardAllowsReads(t *testing.T) {
 	}
 }
 
-// TestLarkGuardAllowsDocAndTaskWrites 守住「文档/任务可写」这条策略。
-func TestLarkGuardAllowsDocAndTaskWrites(t *testing.T) {
+// TestLarkGuardAllowsDocTaskAndBaseWrites 守住「文档/任务/多维表格可写」这条策略。
+func TestLarkGuardAllowsDocTaskAndBaseWrites(t *testing.T) {
 	script := larkGuard(t)
 	cases := [][]string{
 		{"docs", "+create", "--title", "t"},
@@ -90,11 +90,14 @@ func TestLarkGuardAllowsDocAndTaskWrites(t *testing.T) {
 		{"wiki", "+node-create"},
 		{"markdown", "file-create"},
 		{"task", "+create"},
+		// 多维表格（base）：用户明确要求 pi 能写入表格数据
+		{"base", "record-update", "--id", "1"},
+		{"base", "+record-create"},
 	}
 	for _, args := range cases {
 		code, out := runGuard(t, script, args...)
 		if code != 0 {
-			t.Fatalf("%v 应放行（文档/任务可写），实际 exit=%d out=%s", args, code, out)
+			t.Fatalf("%v 应放行（文档/任务/表格可写），实际 exit=%d out=%s", args, code, out)
 		}
 	}
 }
@@ -108,8 +111,6 @@ func TestLarkGuardBlocksOtherWrites(t *testing.T) {
 	cases := [][]string{
 		{"im", "+send", "--text", "hi"},
 		{"im", "chat-create"},
-		{"base", "record-update", "--id", "1"},
-		{"base", "app-create"},
 		{"sheets", "+add-row"},
 		{"sheets", "+batch-update"},
 		{"calendar", "event-create"},
