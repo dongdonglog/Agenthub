@@ -24,6 +24,15 @@
 
 ### Changed
 
+- **模型改为双供应商主备：主力走小木（xiaomuai.cn），备选留在自有网关**。
+  `main` 线路候选 `primary=xiaomu/deepseek-flash`、`fallback=default/deepseek-v4.1-flash`；
+  `vision` 仍走自有网关的 `deepseek-v4-flash-vision-exp`。选型依据（均为实测）：
+  小木的 `/v1/models` 会列出实际不可用的模型——`deepseek-v4.1-flash` 被上游拒绝
+  （`supported names are deepseek-flash, deepseek-v4-pro`）、`deepseek-v4-flash` 只是
+  `deepseek-flash` 的别名，MiniMax 全系余额不足或已下线。因此选择真实可用的
+  `deepseek-flash` 作主力，把 v4.1 留在自有网关做兜底，避免单点。
+  配置保存在运行时 `settings.yaml`（密钥 0600、不入库）。
+
 - **主力模型换成 MiniMax M4，`deepseek-v4.1-flash` 退为 fallback**。
   `main` 线路候选 `primary=minimax/minimax-m4`（原 `deepseek-v4.1-flash`）、
   `fallback=deepseek/deepseek-v4.1-flash`（原 `deepseek-v4-pro`）。选型依据：
