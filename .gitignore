@@ -19,3 +19,7 @@ web/node_modules/
 web/dist/
 
 web/tsconfig.tsbuildinfo
+
+# .env 的本地备份一律不入库（含真实密钥）
+.env.bak*
+.env.*.bak
