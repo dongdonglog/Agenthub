@@ -326,3 +326,40 @@ func TestUnknownRoute(t *testing.T) {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
 }
+
+// TestClientCancelDoesNotTripCircuit 守住「用户取消不算模型故障」。
+//
+// @remarks 钉死的坑：tryStream 里 client.Do 一失败就计入熔断，用户点几次停止
+// 就把候选打进冷却，之后同类请求全部报「候选处于熔断冷却中」。
+// 线上 route=vision 就是这样熔断的，带图请求接连失败。
+func TestClientCancelDoesNotTripCircuit(t *testing.T) {
+	// 上游故意慢，保证请求是在自己取消的
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(2 * time.Second)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		_, _ = io.WriteString(w, "data: late\n\n")
+	}))
+	defer slow.Close()
+	router, _ := newRouter(t, []*httptest.Server{slow}, 1) // 失败 1 次即熔断
+
+	for i := 0; i < 3; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+		body := `{"model":"main","messages":[{"role":"user","content":"hi"}],"stream":true}`
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, router.URL()+"/chat/completions", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok")
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+		cancel()
+	}
+
+	// 客户端取消多次后，候选不应处于熔断状态
+	for _, item := range router.Health() {
+		if item.Open {
+			t.Fatalf("客户端取消不应触发熔断，候选 %s 处于冷却中", item.Candidate)
+		}
+	}
+}

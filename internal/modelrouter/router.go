@@ -217,11 +217,21 @@ func (r *Router) handleChat(w http.ResponseWriter, req *http.Request) {
 				r.metricsAdd(route.Name, model.ID, started)
 				return
 			}
+			if errMsg == errClientCanceled {
+				// 请求方已断开，没有对端可写，也不该惩罚模型。
+				r.log.Debug("model request canceled by client", "route", route.Name, "model", model.Model)
+				return
+			}
 			circuit.failure(route.Circuit.Failures, time.Duration(route.Circuit.CooldownSeconds)*time.Second, errMsg, time.Since(started).Milliseconds())
 			lastErr = errMsg
 		} else {
 			respBody, status, err := r.tryJSON(ctx, provider, model, upstreamBody)
 			if err != nil {
+				if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					r.record(route.Name, model.ID, "canceled", time.Since(started).Milliseconds())
+					r.log.Debug("model request canceled by client", "route", route.Name, "model", model.Model)
+					return
+				}
 				circuit.failure(route.Circuit.Failures, time.Duration(route.Circuit.CooldownSeconds)*time.Second, err.Error(), time.Since(started).Milliseconds())
 				lastErr = err.Error()
 				r.record(route.Name, model.ID, "error", time.Since(started).Milliseconds())
@@ -314,6 +324,13 @@ func (r *Router) tryJSON(ctx context.Context, provider modelcfg.Provider, model 
 	return raw, resp.StatusCode, nil
 }
 
+// errClientCanceled 表示请求方主动断开（用户点了停止，或上下文超时取消）。
+//
+// @remarks 这不是模型故障，绝不能计入熔断：否则用户点几次停止就会把候选
+// 打进冷却，之后所有同类请求直接失败（实测 route=vision 因此熔断，
+// 带图请求全部报「候选处于熔断冷却中」）。
+const errClientCanceled = "客户端已取消"
+
 func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http.Request, provider modelcfg.Provider, model modelcfg.Model, body []byte, route string, attempts int, started time.Time) (bool, string) {
 	reqCtx, cancel := context.WithTimeout(ctx, firstByteTimeout)
 	defer cancel()
@@ -327,6 +344,10 @@ func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http
 	}
 	resp, err := r.client.Do(upstream)
 	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			r.record(route, model.ID, "canceled", time.Since(started).Milliseconds())
+			return true, errClientCanceled
+		}
 		r.record(route, model.ID, "error", time.Since(started).Milliseconds())
 		return true, err.Error()
 	}
@@ -344,6 +365,10 @@ func (r *Router) tryStream(ctx context.Context, w http.ResponseWriter, req *http
 	reader := bufio.NewReader(resp.Body)
 	if _, err := reader.Peek(1); err != nil {
 		resp.Body.Close()
+		if ctx.Err() != nil {
+			r.record(route, model.ID, "canceled", time.Since(started).Milliseconds())
+			return true, errClientCanceled
+		}
 		r.record(route, model.ID, "first_byte", time.Since(started).Milliseconds())
 		return true, "首字节前失败：" + err.Error()
 	}
