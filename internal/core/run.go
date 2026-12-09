@@ -339,12 +339,19 @@ func (e *Engine) runBatch(ctx context.Context, conv string) error {
 	e.log.Info("run finished", "run", run.ID, "trace", run.TraceID, "state", run.State)
 	cardDone := false
 	if cardHandle != "" && e.presenter != nil {
-		if err := e.presenter.Close(ctx, cardHandle, text, run.State != "completed"); err != nil {
-			e.log.Warn("presenter close failed; fallback to text", "error", err, "run", run.ID)
-		} else {
+		err := e.presenter.Close(ctx, cardHandle, text, run.State != "completed")
+		switch {
+		case err == nil:
 			cardDone = true
 			// 记录卡片已收尾；失败时保持 false，由巡检重试，卡片不会停在「处理中」。
 			run.CardClosed = true
+		case errors.Is(err, ErrCardBodyTooLong):
+			// 卡片已写成摘要、正文另行投递：这是降级成功，不是失败。
+			// 标记为已收尾，否则巡检会把它当成「卡片没收尾」无限重试。
+			e.log.Info("card body too long; summary card used and text follows", "run", run.ID)
+			run.CardClosed = true
+		default:
+			e.log.Warn("presenter close failed; fallback to text", "error", err, "run", run.ID)
 		}
 	}
 

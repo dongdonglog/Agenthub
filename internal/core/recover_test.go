@@ -331,3 +331,94 @@ func TestCardFallbackDoesNotRepeatDeliveredOutput(t *testing.T) {
 		t.Fatalf("补发内容应带运行 ID 便于定位: %q", fallback.Text)
 	}
 }
+
+// TestSweepSettlesOversizedCard 守住「正文超限的卡片要一次收尾，不能无限重试」。
+//
+// @remarks 钉死的坑：结果超过卡片上限时，presenter 会把卡片改写成摘要并返回
+// ErrCardBodyTooLong；巡检却把它当普通失败，每 20 秒重试一次，
+// 线上同一张卡片累计重试了 26,415 次。
+func TestSweepSettlesOversizedCard(t *testing.T) {
+	url := testDatabaseURL(t)
+	ctx := context.Background()
+	db, err := store.Open(ctx, url, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(ctx, db, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool().Exec(ctx, `TRUNCATE message_state, run_state, delivery_state`); err != nil {
+		t.Fatal(err)
+	}
+
+	journal := store.NewJournal(db)
+	now := time.Now()
+	if err := journal.SaveRun(ctx, &core.Run{
+		ID: "run_long", ConversationID: "aiops:inc_long", ChatID: "oc_chat",
+		State: "completed", Output: strings.Repeat("长", 5000), StartedAt: now.Add(-time.Minute),
+		EndedAt: now, TraceID: "tr_long", CardHandle: "card_long",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	engine := core.New(agent.Echo{}, &captureChannel{}, nil)
+	engine.SetJournal(journal)
+	engine.SetPresenter(&fakePresenter{closeErr: core.ErrCardBodyTooLong})
+
+	if n := engine.SweepUnclosedCards(ctx); n != 1 {
+		t.Fatalf("超限卡片应收尾 1 张，实际 %d", n)
+	}
+	pending, err := journal.LoadUnclosedCards(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("收尾后不应再被巡检捞到，实际 %d 张", len(pending))
+	}
+}
+
+// TestSweepGiveUpIsTerminal 守住「放弃重试后必须落终态」。
+//
+// @remarks 以前放弃分支只打日志不落库，导致每轮巡检都重新计入 attempts，
+// 卡片永远留在待收尾列表里。
+func TestSweepGiveUpIsTerminal(t *testing.T) {
+	url := testDatabaseURL(t)
+	ctx := context.Background()
+	db, err := store.Open(ctx, url, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(ctx, db, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool().Exec(ctx, `TRUNCATE message_state, run_state, delivery_state`); err != nil {
+		t.Fatal(err)
+	}
+
+	journal := store.NewJournal(db)
+	now := time.Now()
+	if err := journal.SaveRun(ctx, &core.Run{
+		ID: "run_giveup", ConversationID: "aiops:inc_giveup", ChatID: "oc_chat",
+		State: "completed", Output: "结果", StartedAt: now.Add(-time.Minute),
+		EndedAt: now, TraceID: "tr_giveup", CardHandle: "card_giveup",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	engine := core.New(agent.Echo{}, &captureChannel{}, nil)
+	engine.SetJournal(journal)
+	// 持续失败，直到超过重试上限
+	engine.SetPresenter(&fakePresenter{closeErr: errors.New("feishu 500")})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		engine.SweepUnclosedCards(ctx)
+		if pending, err := journal.LoadUnclosedCards(ctx, 10); err == nil && len(pending) == 0 {
+			return // 已落终态
+		}
+	}
+
+	pending, _ := journal.LoadUnclosedCards(ctx, 10)
+	t.Fatalf("放弃重试后应落终态，仍有 %d 张待收尾", len(pending))
+}

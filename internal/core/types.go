@@ -144,6 +144,12 @@ type Presenter interface {
 // ErrRateLimited 表示会话消息发送过于频繁。
 var ErrRateLimited = errors.New("rate limited")
 
+// ErrCardBodyTooLong 表示卡片正文超限，已改为摘要卡、正文另行投递。
+//
+// @remarks 这是预期的降级结果，不是故障：卡片已被成功写成「结果较长」，
+// 不能算「卡片没收尾」，否则巡检会一直重试（实测同一张卡重试过 2.6 万次）。
+var ErrCardBodyTooLong = errors.New("结果超过卡片上限")
+
 // Identity 是会话的展示信息。
 type Identity struct {
 	ChatName string `json:"chat_name"`

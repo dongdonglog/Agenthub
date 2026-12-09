@@ -79,7 +79,8 @@ func (p *CardPresenter) Close(ctx context.Context, handle, body string, failed b
 	p.mu.Unlock()
 	if len([]rune(body)) > cardBodyLimit {
 		_ = p.client.UpdateCard(ctx, handle, buildCard("结果较长", "完整内容见下一条消息。", "orange", ""))
-		return fmt.Errorf("结果超过卡片上限")
+		// 卡片已写成摘要，正文由引擎作为文本消息补发，属于预期的降级而非失败。
+		return core.ErrCardBodyTooLong
 	}
 	template, title := "green", "处理完成"
 	if failed {

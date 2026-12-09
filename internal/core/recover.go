@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -189,6 +190,16 @@ func (e *Engine) SweepUnclosedCards(ctx context.Context) int {
 		closeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		err := e.presenter.Close(closeCtx, run.CardHandle, body, failed)
 		cancel()
+		// 正文超限时卡片已被写成摘要，正文由文本消息补发：属于降级成功。
+		// 不标记收尾就会每轮重试一次（实测同一张卡重试过 2.6 万次）。
+		if errors.Is(err, ErrCardBodyTooLong) {
+			if markErr := e.journal.MarkCardClosed(ctx, run.ID); markErr != nil {
+				e.log.Warn("mark card closed failed", "run", run.ID, "error", markErr)
+			}
+			closed++
+			e.log.Info("card settled with summary", "run", run.ID, "state", run.State)
+			continue
+		}
 		if err == nil {
 			if err := e.journal.MarkCardClosed(ctx, run.ID); err != nil {
 				e.log.Warn("mark card closed failed", "run", run.ID, "error", err)
@@ -203,6 +214,11 @@ func (e *Engine) SweepUnclosedCards(ctx context.Context) int {
 		}
 		if attempts >= maxCardCloseAttempts {
 			e.log.Error("card close gave up", "run", run.ID, "attempts", attempts, "error", err)
+			// 必须落一个终态，否则每次巡检都会重新计入 attempts，
+			// 卡片永远留在待收尾列表里（实测累积到 2.6 万次）。
+			if markErr := e.journal.MarkCardClosed(ctx, run.ID); markErr != nil {
+				e.log.Warn("mark card closed failed after give-up", "run", run.ID, "error", markErr)
+			}
 			// 放弃前让用户知道，但不能把已经投递过的正文再发一遍。
 			//
 			// @remarks 这里的 body 对已完成的运行是整篇输出；直接补发会让用户
