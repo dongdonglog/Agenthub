@@ -303,7 +303,7 @@ func mergeEnv(base, override []string) []string {
 
 // errAborted 表示运行没有正常结束。它只是哨兵值，真正给用户看的措辞由
 // abortError 生成：超时和人工停止必须能区分，否则排障时无法判断是谁停的。
-var errAborted = errors.New("pi 运行被中止")
+var errAborted = agent.ErrAborted
 
 // abortError 把「为什么停」写进错误文本。
 //

@@ -29,6 +29,21 @@ func (e *Engine) WaitIdle(ctx context.Context) bool {
 //
 // @remarks 只裁剪内存，数据库仍是完整事实源；排队与处理中消息不会被删除。
 
+// takeStopReason 取出并清除该会话记录的中止原因。
+//
+// @remarks 只对「非用户主动停止」的原因登记（如租约失效）；用户点停止时
+// 该 map 里没有值，文案保持原样。
+func (e *Engine) takeStopReason(conv string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopReason == nil {
+		return ""
+	}
+	reason := e.stopReason[conv]
+	delete(e.stopReason, conv)
+	return reason
+}
+
 func (e *Engine) Stop(conv string) bool {
 	e.mu.Lock()
 	runID := e.active[conv]

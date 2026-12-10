@@ -62,8 +62,15 @@ func (e *Engine) syncMessageStatuses(ctx context.Context, ids []string) {
 func (e *Engine) runBatch(ctx context.Context, conv string) error {
 	// 跨实例互斥：先拿会话执行租约。拿不到说明别的实例正在跑这个会话，
 	// 本实例直接跳过——消息由持有者处理，不能两边同时执行。
+	// leaseOwner 每次运行唯一，而不是进程级。
+	//
+	// @remarks 进程级 owner 会让「上一轮运行的释放」误删「下一轮刚拿到的租约」：
+	// 同一会话连续两条消息时，旧运行的 defer 释放晚于新运行的申请，就把新租约删了，
+	// 新运行 10 秒后首次续租发现行没了，被判「租约丢失」而中止（用户看到的是
+	// 「收到停止指令」，完全误导）。带上每次运行唯一的 token 才能分清是谁的租约。
+	leaseOwner := e.deliveryOwner + "#" + newLeaseToken()
 	if e.journal != nil {
-		held, err := e.journal.TryAcquireConversationLease(ctx, conv, e.deliveryOwner, e.leaseTTL)
+		held, err := e.journal.TryAcquireConversationLease(ctx, conv, leaseOwner, e.leaseTTL)
 		if err != nil {
 			e.log.Warn("acquire conversation lease failed", "conversation", conv, "error", err)
 			// 不能留下 pending 占位，否则该会话再也不会被调度。
@@ -78,7 +85,7 @@ func (e *Engine) runBatch(ctx context.Context, conv string) error {
 		defer func() {
 			releaseCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			if err := e.journal.ReleaseConversationLease(releaseCtx, conv, e.deliveryOwner); err != nil {
+			if err := e.journal.ReleaseConversationLease(releaseCtx, conv, leaseOwner); err != nil {
 				e.log.Debug("release conversation lease failed", "conversation", conv, "error", err)
 			}
 		}()
@@ -218,7 +225,7 @@ func (e *Engine) runBatch(ctx context.Context, conv string) error {
 			}
 		}
 	}
-	stopHeartbeat := e.startRunHeartbeat(runCtx, run.ID, conv)
+	stopHeartbeat := e.startRunHeartbeat(runCtx, run.ID, conv, leaseOwner)
 	defer stopHeartbeat()
 
 	lastProgress := time.Time{}
@@ -285,6 +292,11 @@ func (e *Engine) runBatch(ctx context.Context, conv string) error {
 		}
 	}
 
+	// 租约失效等非用户原因也会取消 runCtx，pi 只能报「收到停止指令」。
+	// 这里用记下的真实原因覆盖，避免用户以为是自己点了停止。
+	if reason := e.takeStopReason(conv); reason != "" && errors.Is(err, agent.ErrAborted) {
+		err = fmt.Errorf("%w：%s", agent.ErrAborted, reason)
+	}
 	e.mu.Lock()
 	run.EndedAt = e.now()
 	run.InputTokens = out.Usage.InputTokens

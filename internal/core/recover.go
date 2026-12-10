@@ -21,7 +21,7 @@ const runHeartbeatTimeout = time.Minute
 // 其它实例据此在 runHeartbeatTimeout 内回收该运行并把卡片改成中断态。
 // 同时续租会话执行权：租约一旦丢失，说明本实例已被判定失效、可能有别的实例
 // 接手，继续跑就会重复执行，必须主动中止。
-func (e *Engine) startRunHeartbeat(ctx context.Context, runID, conv string) func() {
+func (e *Engine) startRunHeartbeat(ctx context.Context, runID, conv, leaseOwner string) func() {
 	if e.journal == nil {
 		return func() {}
 	}
@@ -40,7 +40,7 @@ func (e *Engine) startRunHeartbeat(ctx context.Context, runID, conv string) func
 				if err := e.journal.HeartbeatRun(hbCtx, runID, e.now()); err != nil {
 					e.log.Debug("run heartbeat failed", "run", runID, "error", err)
 				}
-				held, err := e.journal.RenewConversationLease(hbCtx, conv, e.deliveryOwner, e.leaseTTL)
+				held, err := e.journal.RenewConversationLease(hbCtx, conv, leaseOwner, e.leaseTTL)
 				cancel()
 				if err != nil {
 					e.log.Debug("renew conversation lease failed", "conversation", conv, "error", err)
@@ -49,6 +49,11 @@ func (e *Engine) startRunHeartbeat(ctx context.Context, runID, conv string) func
 				if !held {
 					e.log.Warn("conversation lease lost; aborting run to avoid double execution",
 						"run", runID, "conversation", conv)
+					// 记下真正原因：否则 runCtx 被取消后只会显示「收到停止指令」，
+					// 让用户以为是自己点了停止（实测确实造成误解）。
+					e.mu.Lock()
+					e.stopReason[conv] = "会话执行租约已失效（可能有其它实例接手），本次已主动中止以避免重复执行"
+					e.mu.Unlock()
 					e.Stop(conv)
 					return
 				}

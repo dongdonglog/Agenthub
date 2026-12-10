@@ -245,7 +245,20 @@ Linux 可选 user namespace。
 | I4 投影不回写 | 卡片/表情失败只记日志并降级为文本 |
 | I5 投递幂等 | `idempotency_key` 唯一 + 租约状态机 + `ambiguous` 不自动重发 |
 | I6 迟到事件丢弃 | 事件按 `run_id` 归属；终态不可逆 |
+| I8 会话执行权单持有 | `conversation_lease` 行级租约；**每次运行用唯一 owner**（进程 token + 运行 token），心跳每 10s 续租；续租失败即主动中止，避免重复执行 |
 | I7 会话跨天换代 | `Submit` 调 `rolloverGeneration`，按 `AGENTHUB_BUSINESS_TIMEZONE`（默认 `Asia/Shanghai`）切天；同日追问同代，跨天首条换代，`conversation_state.generation` 持久化 |
+
+### 为什么租约 owner 必须每次运行唯一
+
+租约表只有一行一会话，`TryAcquire` 的冲突分支允许「同 owner 接管」
+（`WHERE expires_at <= now() OR owner = EXCLUDED.owner`）。owner 若是进程级，
+同一会话的两条连续消息都算「同 owner」，于是：旧运行的 `defer` 释放
+（`DELETE ... WHERE owner = 我`）晚于新运行的申请时，会把**新租约一起删掉**；
+新运行 10 秒后首次续租发现行没了，被判「租约丢失」而中止。线上表现就是
+「pi 运行被中止：收到停止指令（已执行 4 次工具调用）」——可飞书里根本没人点停止。
+
+因此 owner 取 `进程 token + "#" + 每次运行 token`，让释放与续租只能命中自己那张租约；
+同时把「租约丢失」记进 `Engine.stopReason`，中止文案不再冒充「用户点了停止」。
 
 ### 为什么会话要跨天换代
 

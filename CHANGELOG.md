@@ -52,6 +52,15 @@
 
 ### Fixed
 
+- **会话执行租约误删导致运行被中止，并误报为「收到停止指令」**。租约 owner 原先是进程级，
+  于是 `TryAcquire` 的 `owner = EXCLUDED.owner` 对同进程恒成立（新运行直接接管旧租约）；
+  紧接着旧运行的 `defer` 释放（`DELETE ... WHERE owner = 我`）把新租约一起删掉。
+  新运行 10 秒后首次续租发现行没了，被判「租约丢失」而主动中止——线上表现为
+  「pi 运行被中止：收到停止指令（已执行 4 次工具调用）」，但飞书里根本没人点停止。
+  现在 owner 为 `进程 token + "#" + 每次运行 token`，释放与续租只能命中自己的租约；
+  同时把「租约丢失」记进 `Engine.stopReason`，中止文案不再冒充用户操作。
+  新增 `TestConversationLeaseIsPerOwner` 钉住「旧 owner 无法影响新租约」。
+
 - **流式代理补齐「块间空闲超时 / 提交后信令 / 候选退避」**（参照 LiteLLM 的
   `stream_timeout`、Envoy 的 `idle_timeout` 语义）。这三项此前缺失，导致两个后果：
   上游吐完首块后卡死会让客户端干等 `totalTimeout`（10 分钟）；而流被截断时客户端

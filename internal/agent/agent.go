@@ -4,6 +4,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -25,6 +26,11 @@ type Message struct {
 }
 
 // Input 是一次运行的输入。
+// ErrAborted 表示运行没有正常结束（被停止、超时或执行权失效）。
+//
+// @remarks 上层用它区分「正常失败」与「中止」，避免依赖错误文本匹配。
+var ErrAborted = errors.New("pi 运行被中止")
+
 type Input struct {
 	ConversationID string
 	// Generation 是会话代，用于定位 pi 工作区与会话文件。

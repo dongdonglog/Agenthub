@@ -72,6 +72,9 @@ type Engine struct {
 	hits       map[string][]time.Time
 	// deliveryOwner 标识当前进程；deliveryLease 是单次发送领取的租约。
 	deliveryOwner string
+	// stopReason 记录「为什么中止」的非用户主动原因（如租约丢失），
+	// 让 abort 文案不再一律写成「收到停止指令」。
+	stopReason    map[string]string
 	deliveryLease time.Duration
 	// leaseTTL 是会话执行租约的持有时长，需大于单次运行的最长耗时。
 	leaseTTL time.Duration
@@ -137,6 +140,7 @@ func New(a agent.Agent, ch channel.Channel, log *slog.Logger) *Engine {
 		maxDeliveries:      500,
 		reactions:          make(map[string]string),
 		deliveryOwner:      newLeaseToken(),
+		stopReason:         map[string]string{},
 		deliveryLease:      2 * time.Minute,
 		// 会话执行租约：跨实例互斥，需长于单次运行上限；运行期间由心跳续租。
 		leaseTTL: 15 * time.Minute,
