@@ -19,13 +19,8 @@ import (
 
 func (s *Server) handleSettings(rw http.ResponseWriter, _ *http.Request) {
 	writeJSON(rw, http.StatusOK, map[string]any{
-		"model": map[string]any{
-			"provider": s.cfg.Agent.Provider,
-			"model":    s.cfg.Agent.Model,
-			"base_url": s.cfg.Agent.BaseURL,
-			"has_key":  s.cfg.Agent.APIKey != "",
-			"note":     "修改 .env 后重启生效",
-		},
+		// 与概览页同源：有 v2 配置时给实际生效值，避免这里又读到过期的旧字段。
+		"model": s.modelView(),
 		"feishu": map[string]any{
 			"transport":     s.cfg.Feishu.Transport,
 			"allowed_users": s.cfg.Feishu.AllowedUsers,

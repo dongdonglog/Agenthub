@@ -28,6 +28,12 @@
 
 ### Changed
 
+- **清理已失效的单供应商模型配置**。`AGENTHUB_AGENT_{PROVIDER,BASE_URL,API_KEY,MODEL,FALLBACK_MODEL,VISION_MODEL}`
+  在 `settings.yaml`（v2）存在时完全不被读取，只作为「没有 providers」时的 v1 迁移兜底；
+  留着会让管理台显示过期信息（实测显示 `deepseek` / `172.30.0.1:3050`，真实流量走 `xiaomu`）。
+  `.env.example` 里已注释并标注「仅 v1 迁移兜底」，`docs/runbook.md` 同步说明；
+  `/admin/api/v1/settings` 也改用与概览页同源的 `modelView()`，不再有第二个接口读旧字段。
+
 - **模型全部切到小木（xiaomuai.cn）单一供应商**。
   `main` 线路 `primary=xiaomu/deepseek-flash`、`fallback=xiaomu/gpt-6.2-sol`；
   `vision` 也走 `xiaomu/gpt-6.2-sol`（实测支持识图）。自有网关不再参与路由。
