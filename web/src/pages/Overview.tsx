@@ -63,8 +63,13 @@ export function Overview() {
       <Card title="模型" actions={<Badge kind={data.model.echo ? "warn" : "ok"}>{data.model.echo ? "回显模式" : "已配置"}</Badge>}>
         <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
           <div>
-            <div className="cell-main">{data.model.model}</div>
+            <div className="cell-main">{data.model.provider}/{data.model.model}</div>
             <div className="cell-sub mono">{data.model.base_url}</div>
+            {data.model.routes?.filter((r) => r.candidates.length > 0).map((r) => (
+              <div className="cell-sub" key={r.name}>
+                <span className="mono">{r.name}</span> → {r.candidates.join(" / ")}
+              </div>
+            ))}
           </div>
           <a className="btn" href="#/settings">去配置</a>
         </div>

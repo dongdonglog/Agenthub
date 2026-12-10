@@ -52,6 +52,13 @@
 
 ### Fixed
 
+- **管理台首页显示的模型信息与实际生效配置不一致**。首页读的是旧 v1 字段
+  `cfg.Agent.{Provider,Model,BaseURL}`，而 `settings.yaml` 的 v2 路由才是实际生效的配置；
+  旧字段只用于「没有 providers 时的迁移兜底」，切到 v2 后仍留在 `.env` 里，
+  于是首页一直显示 `deepseek/deepseek-v4.1-flash`、`http://172.30.0.1:3050/v1`，
+  而真实流量走 `xiaomu`。现在 `/admin/api/v1/overview` 的 `model` 由 v2 配置推导，
+  并新增 `source`（v2/legacy）与 `routes`（每条线路的候选），首页同时展示各线路。
+
 - **会话执行租约误删导致运行被中止，并误报为「收到停止指令」**。租约 owner 原先是进程级，
   于是 `TryAcquire` 的 `owner = EXCLUDED.owner` 对同进程恒成立（新运行直接接管旧租约）；
   紧接着旧运行的 `defer` 释放（`DELETE ... WHERE owner = 我`）把新租约一起删掉。

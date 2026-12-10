@@ -10,6 +10,52 @@ import (
 	"github.com/moying/agenthub/internal/core"
 )
 
+// modelView 汇总「实际生效」的模型配置。
+//
+// @remarks 旧实现直接读 cfg.Agent.{Provider,Model,BaseURL}，那些字段只在
+// 「settings.yaml 没有 providers」的迁移兜底里有用。切到 v2 后它们仍留在 .env 里，
+// 于是管理台一直显示早已不生效的供应商与地址（实测显示 deepseek/172.30.0.1:3050，
+// 而真实流量走 xiaomu）——误导性比不显示更强。
+func (s *Server) modelView() modelView {
+	if s.opts.ModelConfig != nil {
+		cfg := s.opts.ModelConfig()
+		if len(cfg.Providers) > 0 {
+			view := modelView{Source: "v2"}
+			for _, route := range cfg.Routes {
+				item := modelRouteView{Name: route.Name}
+				for _, id := range route.Candidates {
+					model, ok := cfg.Model(id)
+					if !ok {
+						continue
+					}
+					if provider, ok := cfg.Provider(model.Provider); ok && provider.APIKey != "" {
+						view.HasKey = true
+					}
+					item.Candidates = append(item.Candidates, model.Provider+"/"+model.Model)
+					if view.Provider == "" {
+						view.Provider = model.Provider
+						view.Model = model.Model
+						if provider, ok := cfg.Provider(model.Provider); ok {
+							view.BaseURL = provider.BaseURL
+						}
+					}
+				}
+				view.Routes = append(view.Routes, item)
+			}
+			view.Echo = !view.HasKey
+			return view
+		}
+	}
+	return modelView{
+		Provider: s.cfg.Agent.Provider,
+		Model:    s.cfg.Agent.Model,
+		BaseURL:  s.cfg.Agent.BaseURL,
+		HasKey:   s.cfg.Agent.APIKey != "",
+		Echo:     s.cfg.Agent.APIKey == "",
+		Source:   "legacy",
+	}
+}
+
 func (s *Server) handleOverview(rw http.ResponseWriter, _ *http.Request) {
 	skills, _ := s.store.ListSkills()
 	mcps, _ := s.store.ListMCPs()
@@ -33,13 +79,7 @@ func (s *Server) handleOverview(rw http.ResponseWriter, _ *http.Request) {
 		"channel":        string(s.cfg.Channel),
 		"transport":      s.cfg.Feishu.Transport,
 		"feishu":         s.opts.FeishuStatus(),
-		"model": modelView{
-			Provider: s.cfg.Agent.Provider,
-			Model:    s.cfg.Agent.Model,
-			BaseURL:  s.cfg.Agent.BaseURL,
-			HasKey:   s.cfg.Agent.APIKey != "",
-			Echo:     s.cfg.Agent.APIKey == "",
-		},
+		"model":          s.modelView(),
 		"counts": map[string]int{
 			"conversations": userSessions,
 			"runs":          len(runs),
