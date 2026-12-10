@@ -2,21 +2,40 @@ package modelcfg
 
 import "testing"
 
-func TestLegacyConversion(t *testing.T) {
-	cfg := Legacy("https://gw/v1", "sk", "primary-model", "fallback-model", "vision-model")
+// sampleConfig 构造一份两候选 + 视觉的样本配置。
+func sampleConfig(apiKey string) Config {
+	return Config{
+		Version:   2,
+		Providers: []Provider{{Name: "p", BaseURL: "https://gw/v1", APIKey: apiKey}},
+		Models: []Model{
+			{ID: "primary", Provider: "p", Model: "primary-model", Capabilities: []string{"text", "tools"}},
+			{ID: "fallback", Provider: "p", Model: "fallback-model", Capabilities: []string{"text", "tools"}},
+			{ID: "vision", Provider: "p", Model: "vision-model", Capabilities: []string{"text", "vision", "tools"}},
+		},
+		Routes: []Route{
+			{Name: "main", Candidates: []string{"primary", "fallback"}},
+			{Name: "vision", Candidates: []string{"vision"}},
+		},
+	}
+}
+
+func TestSampleConfigRoutes(t *testing.T) {
+	cfg := sampleConfig("sk")
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	route, ok := cfg.Route("main")
-	if !ok || len(route.Candidates) != 2 {
-		t.Fatalf("main route = %+v", route)
+	main, ok := cfg.Route("main")
+	if !ok || len(main.Candidates) != 2 {
+		t.Fatalf("main route = %+v", main)
 	}
 	vision, ok := cfg.Route("vision")
 	if !ok || len(vision.Candidates) != 1 {
 		t.Fatalf("vision route = %+v", vision)
 	}
-	if _, ok := cfg.Model("fallback"); !ok {
-		t.Fatal("缺少 fallback 模型")
+	// Primary 供卡片页脚与管理台概览使用，必须指向 main 的首个候选。
+	model, provider, ok := cfg.Primary()
+	if !ok || model.ID != "primary" || provider.Name != "p" {
+		t.Fatalf("Primary = %+v %+v %v", model, provider, ok)
 	}
 }
 
@@ -36,12 +55,12 @@ func TestValidateRejectsUnknownCandidate(t *testing.T) {
 // @remarks 没配密钥时若仍走 pi + 模型网关，每次运行都会失败；本地冒烟和演示
 // 应该能直接看到链路跑通。
 func TestHasCredentials(t *testing.T) {
-	if Legacy("https://gw/v1", "sk-test", "m1", "", "").HasCredentials() {
+	if sampleConfig("sk-test").HasCredentials() {
 		// 有密钥应判定为可用，这里反向断言避免写反。
 	} else {
 		t.Fatal("配了密钥应判定为有凭据")
 	}
-	if Legacy("https://gw/v1", "", "m1", "", "").HasCredentials() {
+	if sampleConfig("").HasCredentials() {
 		t.Fatal("空密钥不应判定为有凭据")
 	}
 	// 没有 main 线路（例如配置残缺）也应判定为无凭据。
@@ -61,7 +80,7 @@ func TestHasCredentials(t *testing.T) {
 func TestSaveLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	store := NewStore(dir + "/settings.yaml")
-	cfg := Legacy("https://gw/v1", "sk", "m1", "", "")
+	cfg := sampleConfig("sk")
 	if err := store.Save(cfg); err != nil {
 		t.Fatal(err)
 	}

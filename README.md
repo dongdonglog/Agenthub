@@ -80,8 +80,11 @@ POSTGRES_PASSWORD=change-me
 FEISHU_APP_ID=cli_xxx
 FEISHU_APP_SECRET=xxx
 FEISHU_BOT_OPEN_ID=ou_xxx
-AGENTHUB_AGENT_API_KEY=sk-xxx
+AGENTHUB_ADMIN_TOKEN=一段随机串
 ```
+
+模型（供应商、地址、Key、线路）不在 `.env` 里配：启动后在管理台「模型」页添加，
+保存到 `<数据目录>/settings.yaml` 并热更新；没有模型凭据时会退回回显模式。
 
 启动：
 

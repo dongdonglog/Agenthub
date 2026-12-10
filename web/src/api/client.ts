@@ -60,7 +60,6 @@ export type Overview = {
   counts: Record<string, number>;
   model: {
     provider: string; model: string; base_url: string; has_key: boolean; echo: boolean;
-    source: "v2" | "legacy";
     routes: { name: string; capability: string; candidates: string[] }[];
   };
   started_at?: string;

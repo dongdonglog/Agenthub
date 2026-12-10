@@ -23,13 +23,12 @@ FEISHU_APP_SECRET=xxx
 FEISHU_BOT_OPEN_ID=ou_xxx
 FEISHU_ALLOWED_USERS=ou_xxx           # 留空会拒绝所有人
 FEISHU_MENTION_FREE_CHATS=oc_xxx      # 测试群免 @
-AGENTHUB_AGENT_API_KEY=sk-xxx
-AGENTHUB_AGENT_VISION_MODEL=my-gpt-5.5
 AGENTHUB_ADMIN_TOKEN=一段随机串         # 管理台访问令牌
 ```
 
-模型相关配置（Base URL / 模型 / API Key / 备用与视觉模型）可以在管理台「设置」页修改，
-保存后写入 `data/settings.yaml` 并对后续运行生效，优先级高于 `.env`。
+模型相关配置（供应商 / Base URL / API Key / 模型 / 主备线路）在管理台「模型」页维护，
+保存后写入 `data/settings.yaml` 并热更新。`.env` 里不再有单供应商模型变量；
+没有可用凭据时执行器退回回显模式，便于先跑通链路。
 
 `docker-compose.yml` 会覆盖数据库地址与数据目录，需额外提供 `POSTGRES_PASSWORD`：
 

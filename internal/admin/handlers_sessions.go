@@ -10,50 +10,39 @@ import (
 	"github.com/moying/agenthub/internal/core"
 )
 
-// modelView 汇总「实际生效」的模型配置。
+// modelView 汇总实际生效的模型配置（只来自 settings.yaml 的 v2 路由）。
 //
-// @remarks 旧实现直接读 cfg.Agent.{Provider,Model,BaseURL}，那些字段只在
-// 「settings.yaml 没有 providers」的迁移兜底里有用。切到 v2 后它们仍留在 .env 里，
-// 于是管理台一直显示早已不生效的供应商与地址（实测显示 deepseek/172.30.0.1:3050，
-// 而真实流量走 xiaomu）——误导性比不显示更强。
+// @remarks 旧实现读 cfg.Agent.{Provider,Model,BaseURL}——那些字段只在 v1 迁移兜底里
+// 有用，切到 v2 后仍留在 .env，导致管理台显示早已不生效的供应商与地址。
+// v1 迁移路径已整体删除，这里不再有「回退分支」。
 func (s *Server) modelView() modelView {
-	if s.opts.ModelConfig != nil {
-		cfg := s.opts.ModelConfig()
-		if len(cfg.Providers) > 0 {
-			view := modelView{Source: "v2"}
-			for _, route := range cfg.Routes {
-				item := modelRouteView{Name: route.Name}
-				for _, id := range route.Candidates {
-					model, ok := cfg.Model(id)
-					if !ok {
-						continue
-					}
-					if provider, ok := cfg.Provider(model.Provider); ok && provider.APIKey != "" {
-						view.HasKey = true
-					}
-					item.Candidates = append(item.Candidates, model.Provider+"/"+model.Model)
-					if view.Provider == "" {
-						view.Provider = model.Provider
-						view.Model = model.Model
-						if provider, ok := cfg.Provider(model.Provider); ok {
-							view.BaseURL = provider.BaseURL
-						}
-					}
-				}
-				view.Routes = append(view.Routes, item)
+	view := modelView{Echo: true}
+	if s.opts.ModelConfig == nil {
+		return view
+	}
+	cfg := s.opts.ModelConfig()
+	model, provider, ok := cfg.Primary()
+	if ok {
+		view.Provider = provider.Name
+		view.Model = model.Model
+		view.BaseURL = provider.BaseURL
+	}
+	for _, route := range cfg.Routes {
+		item := modelRouteView{Name: route.Name}
+		for _, id := range route.Candidates {
+			model, ok := cfg.Model(id)
+			if !ok {
+				continue
 			}
-			view.Echo = !view.HasKey
-			return view
+			if provider, ok := cfg.Provider(model.Provider); ok && provider.APIKey != "" {
+				view.HasKey = true
+			}
+			item.Candidates = append(item.Candidates, model.Provider+"/"+model.Model)
 		}
+		view.Routes = append(view.Routes, item)
 	}
-	return modelView{
-		Provider: s.cfg.Agent.Provider,
-		Model:    s.cfg.Agent.Model,
-		BaseURL:  s.cfg.Agent.BaseURL,
-		HasKey:   s.cfg.Agent.APIKey != "",
-		Echo:     s.cfg.Agent.APIKey == "",
-		Source:   "legacy",
-	}
+	view.Echo = !view.HasKey
+	return view
 }
 
 func (s *Server) handleOverview(rw http.ResponseWriter, _ *http.Request) {

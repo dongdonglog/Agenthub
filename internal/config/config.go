@@ -206,16 +206,9 @@ type PiConfig struct {
 
 // AgentConfig 是模型与执行配置。
 type AgentConfig struct {
-	Provider string `yaml:"provider"`
-	Model    string `yaml:"model"`
-	// BaseURL 是 OpenAI 兼容接口地址，例如 https://ark.cn-beijing.volces.com/api/v3。
-	BaseURL string `yaml:"base_url"`
-	// FallbackModel 在主模型失败时兜底，可为空。
-	FallbackModel string `yaml:"fallback_model"`
-	// VisionModel 用于带图片的运行；为空表示不启用图片理解。
-	VisionModel string `yaml:"vision_model"`
-	// APIKey 为空时退回回显执行器，不调用模型。
-	APIKey string `yaml:"api_key"`
+	// 模型配置只走 <数据目录>/settings.yaml（providers/models/routes）；
+	// 旧的单供应商字段（provider/model/base_url/api_key/fallback_model/vision_model）
+	// 已随 v1 迁移路径一并删除，不要再加回来。
 	// SystemPrompt 是基础系统提示词；技能内容会追加在其后。
 	SystemPrompt string `yaml:"system_prompt"`
 	// SkillsDir 是 Markdown 技能目录。
@@ -305,9 +298,6 @@ func defaults() Config {
 		Agent: AgentConfig{
 			FirstByteTimeoutSeconds:  300,
 			StreamIdleTimeoutSeconds: 120,
-			Provider:                 "openai",
-			Model:                    "gpt-4.1-mini",
-			BaseURL:                  "https://api.openai.com/v1",
 		},
 		Log: LogConfig{Level: "info", Format: "json"},
 	}
@@ -362,8 +352,6 @@ func applyEnv(cfg *Config) {
 	setList(&cfg.Dingtalk.AllowedChats, "DINGTALK_ALLOWED_CHATS")
 	setBool(&cfg.Dingtalk.GroupOpen, "DINGTALK_GROUP_OPEN")
 	setStr(&cfg.Dingtalk.BotName, "DINGTALK_BOT_NAME")
-	setStr(&cfg.Agent.Provider, "AGENTHUB_AGENT_PROVIDER")
-	setStr(&cfg.Agent.Model, "AGENTHUB_AGENT_MODEL")
 	setBool(&cfg.AIOps.Enabled, "AGENTHUB_AIOPS_ENABLED")
 	setBool(&cfg.HA.Enabled, "AGENTHUB_HA_ENABLED")
 	setBool(&cfg.Support.Enabled, "AGENTHUB_SUPPORT_ENABLED")
@@ -397,10 +385,6 @@ func applyEnv(cfg *Config) {
 	if raw := os.Getenv("AGENTHUB_AIOPS_SOURCE_TOKENS"); raw != "" {
 		_ = json.Unmarshal([]byte(raw), &cfg.AIOps.SourceTokens)
 	}
-	setStr(&cfg.Agent.BaseURL, "AGENTHUB_AGENT_BASE_URL")
-	setStr(&cfg.Agent.FallbackModel, "AGENTHUB_AGENT_FALLBACK_MODEL")
-	setStr(&cfg.Agent.VisionModel, "AGENTHUB_AGENT_VISION_MODEL")
-	setStr(&cfg.Agent.APIKey, "AGENTHUB_AGENT_API_KEY")
 	setStr(&cfg.Agent.SystemPrompt, "AGENTHUB_AGENT_SYSTEM_PROMPT")
 	setStr(&cfg.Agent.SkillsDir, "AGENTHUB_AGENT_SKILLS_DIR")
 	setInt(&cfg.Agent.FirstByteTimeoutSeconds, "AGENTHUB_MODEL_FIRST_BYTE_TIMEOUT_SECONDS")

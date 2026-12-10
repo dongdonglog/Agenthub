@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -105,36 +104,6 @@ func (s *Store) Save(cfg Config) error {
 	return os.Chmod(s.path, 0o600)
 }
 
-// Legacy 把旧版单供应商配置转换为 v2。
-func Legacy(baseURL, apiKey, model, fallback, vision string) Config {
-	provider := Provider{Name: "default", BaseURL: strings.TrimRight(baseURL, "/"), APIKey: apiKey}
-	cfg := Config{Version: 2, Providers: []Provider{provider}}
-
-	primary := Model{ID: "primary", Provider: "default", Model: model, Capabilities: []string{"text", "tools"}, ContextWindow: 128000, MaxTokens: 8192}
-	cfg.Models = append(cfg.Models, primary)
-	mainCandidates := []string{"primary"}
-
-	if fallback != "" && fallback != model {
-		cfg.Models = append(cfg.Models, Model{ID: "fallback", Provider: "default", Model: fallback, Capabilities: []string{"text", "tools"}, ContextWindow: 128000, MaxTokens: 8192})
-		mainCandidates = append(mainCandidates, "fallback")
-	}
-	cfg.Routes = append(cfg.Routes, Route{Name: "main", Candidates: mainCandidates, Retry: Retry{MaxAttempts: 1, BackoffMS: 200}, Circuit: Circuit{Failures: 3, CooldownSeconds: 30}})
-
-	if vision != "" && vision != model && vision != fallback {
-		cfg.Models = append(cfg.Models, Model{ID: "vision", Provider: "default", Model: vision, Capabilities: []string{"text", "vision", "tools"}, ContextWindow: 128000, MaxTokens: 8192})
-	}
-	visionID := "primary"
-	if vision != "" {
-		for _, m := range cfg.Models {
-			if m.Model == vision {
-				visionID = m.ID
-			}
-		}
-	}
-	cfg.Routes = append(cfg.Routes, Route{Name: "vision", Candidates: []string{visionID}, Retry: Retry{MaxAttempts: 1, BackoffMS: 200}, Circuit: Circuit{Failures: 3, CooldownSeconds: 30}})
-	return cfg
-}
-
 func (c *Config) normalize() {
 	if c.Version == 0 {
 		c.Version = 2
@@ -164,6 +133,28 @@ func (c *Config) normalize() {
 }
 
 // Validate 校验配置。
+// Primary 返回 main 线路的第一个候选及其供应商，空配置时 ok 为 false。
+//
+// @remarks 卡片页脚、管理台概览只需要一个「代表」，统一从这里取，
+// 避免各处再各自读配置拼字符串。
+func (c Config) Primary() (Model, Provider, bool) {
+	for _, route := range c.Routes {
+		if route.Name != "main" {
+			continue
+		}
+		for _, id := range route.Candidates {
+			model, ok := c.Model(id)
+			if !ok {
+				continue
+			}
+			if provider, ok := c.Provider(model.Provider); ok {
+				return model, provider, true
+			}
+		}
+	}
+	return Model{}, Provider{}, false
+}
+
 func (c Config) Validate() error {
 	if len(c.Providers) == 0 {
 		return errors.New("至少需要一个供应商")

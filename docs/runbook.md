@@ -220,10 +220,6 @@ curl -s https://open.feishu.cn/open-apis/bot/v3/info -H "Authorization: Bearer $
 | `FEISHU_ALLOWED_USERS` | 空 | 允许的 open_id，逗号分隔；**空 = 拒绝所有人** |
 | `FEISHU_ALLOWED_CHATS` | 空 | 允许的 chat_id；空 = 不限制群 |
 | `FEISHU_REQUIRE_MENTION` | `true` | 群聊是否必须 @机器人 |
-| `AGENTHUB_AGENT_PROVIDER` | `openai` | 模型提供方（**仅 v1 迁移兜底**，有 `settings.yaml` 时不读） |
-| `AGENTHUB_AGENT_BASE_URL` | `https://api.openai.com/v1` | OpenAI 兼容接口地址 |
-| `AGENTHUB_AGENT_API_KEY` | 空 | 为空时退回回显执行器（同上，仅兜底） |
-| `AGENTHUB_AGENT_MODEL` | `gpt-4.1-mini` | 默认模型（同上，仅兜底） |
 | `AGENTHUB_AGENT_SYSTEM_PROMPT` | 内置 | 追加技能之前的系统提示词 |
 | `AGENTHUB_AGENT_SKILLS_DIR` | `<数据目录>/skills` | Markdown 技能目录 |
 | `AGENTHUB_LOG_LEVEL` | `info` | debug/info/warn/error |

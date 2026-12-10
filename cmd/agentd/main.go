@@ -148,6 +148,15 @@ func run() int {
 		statusFn = fn
 		statusMu.Unlock()
 	}
+	modelStore := modelcfg.NewStore(filepath.Join(cfg.Storage.Dir, "settings.yaml"))
+	modelConfig, err := modelStore.Load()
+	if err != nil {
+		logger.Error("load model config failed", "error", err)
+		return 1
+	}
+	// 卡片/文本里展示的模型标签：取自 main 线路的首个候选，空配置时留空。
+	modelLabel, modelBaseURL := primaryModelLabel(modelConfig)
+
 	if cfg.Channel == config.ChannelFeishu {
 		client := feishu.NewClient(cfg.Feishu.AppID, cfg.Feishu.AppSecret)
 		ch = feishu.NewChannel(client)
@@ -162,40 +171,13 @@ func run() int {
 			GroupOpen:      cfg.Dingtalk.GroupOpen,
 			BotName:        cfg.Dingtalk.BotName,
 			AttachmentsDir: attachmentsDir,
-			ModelName:      cfg.Agent.Model,
-			ModelBaseURL:   cfg.Agent.BaseURL,
+			ModelName:      modelLabel,
+			ModelBaseURL:   modelBaseURL,
 		}, nil, logger)
 		ch = dt
 	}
 
 	profiles := store.NewProfileStore(cfg.Storage.Dir)
-
-	modelStore := modelcfg.NewStore(filepath.Join(cfg.Storage.Dir, "settings.yaml"))
-	modelConfig, err := modelStore.Load()
-	if err != nil {
-		logger.Error("load model config failed", "error", err)
-		return 1
-	}
-	if len(modelConfig.Providers) == 0 {
-		legacyStore := store.NewModelSettingsStore(cfg.Storage.Dir)
-		if saved, exists, err := legacyStore.Load(); err == nil && exists {
-			if saved.BaseURL != "" {
-				cfg.Agent.BaseURL = saved.BaseURL
-			}
-			if saved.Model != "" {
-				cfg.Agent.Model = saved.Model
-			}
-			if saved.APIKey != "" {
-				cfg.Agent.APIKey = saved.APIKey
-			}
-			cfg.Agent.FallbackModel = saved.FallbackModel
-			cfg.Agent.VisionModel = saved.VisionModel
-		}
-		modelConfig = modelcfg.Legacy(cfg.Agent.BaseURL, cfg.Agent.APIKey, cfg.Agent.Model, cfg.Agent.FallbackModel, cfg.Agent.VisionModel)
-		if err := modelStore.Save(modelConfig); err != nil {
-			logger.Warn("persist migrated model config failed", "error", err)
-		}
-	}
 
 	metrics := obs.NewMetrics()
 	routerToken := randomToken()
@@ -575,7 +557,7 @@ func run() int {
 				err := leader.Run(ctx,
 					func(leaderCtx context.Context) {
 						setFeishuStatus(func() string { return "connecting" })
-						fn := startFeishu(leaderCtx, cfg, logger, stop, srv, engine, ch, attachmentsDir, journal, caseStore, actionExecutor)
+						fn := startFeishu(leaderCtx, cfg, logger, stop, srv, engine, ch, attachmentsDir, journal, caseStore, modelLabel, modelBaseURL, actionExecutor)
 						setFeishuStatus(fn)
 					},
 					func() { setFeishuStatus(func() string { return "standby" }) },
@@ -589,7 +571,7 @@ func run() int {
 			if cfg.HA.Enabled {
 				logger.Warn("ha enabled without database; starting feishu connector locally")
 			}
-			setFeishuStatus(startFeishu(ctx, cfg, logger, stop, srv, engine, ch, attachmentsDir, journal, caseStore, actionExecutor))
+			setFeishuStatus(startFeishu(ctx, cfg, logger, stop, srv, engine, ch, attachmentsDir, journal, caseStore, modelLabel, modelBaseURL, actionExecutor))
 		}
 	}
 	if dt != nil {
@@ -840,7 +822,7 @@ func migrationsDir() string {
 	return "migrations"
 }
 
-func startFeishu(ctx context.Context, cfg *config.Config, logger *slog.Logger, stop context.CancelFunc, health *httpapi.Server, engine *core.Engine, ch channel.Channel, attachmentsDir string, journal *store.Journal, cases *store.CaseStore, executeAction func(context.Context, *store.Approval) (string, error)) func() string {
+func startFeishu(ctx context.Context, cfg *config.Config, logger *slog.Logger, stop context.CancelFunc, health *httpapi.Server, engine *core.Engine, ch channel.Channel, attachmentsDir string, journal *store.Journal, cases *store.CaseStore, modelLabel, modelBaseURL string, executeAction func(context.Context, *store.Approval) (string, error)) func() string {
 	var client *feishu.Client
 	if fc, ok := ch.(*feishu.Channel); ok {
 		client = fc.Client()
@@ -854,8 +836,8 @@ func startFeishu(ctx context.Context, cfg *config.Config, logger *slog.Logger, s
 		Client:           client,
 		AttachmentsDir:   attachmentsDir,
 		MentionFreeChats: cfg.Feishu.MentionFreeChats,
-		ModelName:        cfg.Agent.Model,
-		ModelBaseURL:     cfg.Agent.BaseURL,
+		ModelName:        modelLabel,
+		ModelBaseURL:     modelBaseURL,
 		OnAccepted: func(ctx context.Context, in channel.Inbound) {
 			if client == nil {
 				return
@@ -1163,4 +1145,13 @@ func waitShutdown(ctx context.Context, db *store.DB) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// primaryModelLabel 生成展示用的模型标签与地址。
+func primaryModelLabel(cfg modelcfg.Config) (label, baseURL string) {
+	model, provider, ok := cfg.Primary()
+	if !ok {
+		return "", ""
+	}
+	return provider.Name + "/" + model.Model, provider.BaseURL
 }

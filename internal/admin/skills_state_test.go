@@ -402,22 +402,6 @@ func TestModelSettingsAPI(t *testing.T) {
 	}
 }
 
-func TestModelSettingsStoreRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	s := store.NewModelSettingsStore(dir)
-	in := store.ModelSettings{BaseURL: "https://gw/v1", APIKey: "k", Model: "m", FallbackModel: "f", VisionModel: "v"}
-	if err := s.Save(in); err != nil {
-		t.Fatal(err)
-	}
-	out, exists, err := s.Load()
-	if err != nil || !exists {
-		t.Fatalf("exists=%v err=%v", exists, err)
-	}
-	if out != in {
-		t.Fatalf("out = %+v", out)
-	}
-}
-
 func TestQueueAndPriorityAPI(t *testing.T) {
 	dir := t.TempDir()
 	st, _ := admin.NewStore(dir)

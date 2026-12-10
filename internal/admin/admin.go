@@ -255,9 +255,7 @@ type modelView struct {
 	BaseURL  string `json:"base_url"`
 	HasKey   bool   `json:"has_key"`
 	Echo     bool   `json:"echo"`
-	// Source 说明这些值来自哪里：v2 表示 settings.yaml 路由，legacy 表示旧 .env 字段。
-	Source string `json:"source"`
-	// Routes 是 v2 配置下的实际线路，例如 main → xiaomu/deepseek-flash。
+	// Routes 是 settings.yaml 里的实际线路，例如 main → xiaomu/deepseek-flash。
 	Routes []modelRouteView `json:"routes"`
 }
 

@@ -28,6 +28,13 @@
 
 ### Changed
 
+- **删除 v1 单供应商模型配置的整条迁移兜底**。`settings.yaml`（v2）已是唯一配置来源，
+  v1 的 `AGENTHUB_AGENT_{PROVIDER,BASE_URL,API_KEY,MODEL,FALLBACK_MODEL,VISION_MODEL}`、
+  `store.ModelSettingsStore`、`modelcfg.Legacy()` 一并移除，启动时不再尝试「没有 providers
+  就把旧配置转成 v2」。没有可用 provider 时执行器仍退回回显模式（本地冒烟/CI 用），
+  管理台概览与设置页也不再有任何回退分支——它们只反映 `settings.yaml` 的真实内容。
+  `README`、`docs/deploy.md`、`docs/runbook.md`、`.env.example` 同步改为「模型在管理台配置」。
+
 - **清理已失效的单供应商模型配置**。`AGENTHUB_AGENT_{PROVIDER,BASE_URL,API_KEY,MODEL,FALLBACK_MODEL,VISION_MODEL}`
   在 `settings.yaml`（v2）存在时完全不被读取，只作为「没有 providers」时的 v1 迁移兜底；
   留着会让管理台显示过期信息（实测显示 `deepseek` / `172.30.0.1:3050`，真实流量走 `xiaomu`）。
