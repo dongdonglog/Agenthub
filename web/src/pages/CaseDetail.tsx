@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
-import { Badge, Breadcrumbs, Button, Card, Field, Input, Modal, PageHeader, Skeleton, useAsync, useToast } from "../components/ui";
+import { Badge, Breadcrumbs, Button, Card, Field, Input, Modal, PageHeader, Pagination, Skeleton, useAsync, useToast } from "../components/ui";
 import { severityKind, statusKind, type Approval, type CaseDetail as Detail } from "../types";
 
 export function CaseDetail() {
+  // 时间线最多 300 条，一次全渲染会让页面很长；客户端分页。
+  const EVENT_PAGE_SIZE = 20;
+  const [eventPage, setEventPage] = useState(1);
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const { show } = useToast();
@@ -133,7 +136,7 @@ export function CaseDetail() {
             <table>
               <thead><tr><th>时间</th><th>类型</th><th>操作者</th><th>内容</th></tr></thead>
               <tbody>
-                {detail.data.events.map((event) => (
+                {detail.data.events.slice((eventPage - 1) * EVENT_PAGE_SIZE, eventPage * EVENT_PAGE_SIZE).map((event) => (
                   <tr key={event.id}>
                     <td className="nowrap muted">{new Date(event.created_at).toLocaleString()}</td>
                     <td>{event.kind}</td><td>{event.actor || "—"}</td>
@@ -144,6 +147,9 @@ export function CaseDetail() {
             </table>
           </div>
         )}
+        {detail.data.events.length > EVENT_PAGE_SIZE ? (
+          <Pagination page={eventPage} size={EVENT_PAGE_SIZE} total={detail.data.events.length} onChange={setEventPage} />
+        ) : null}
       </Card>
 
       {approval ? <ApprovalForm onClose={() => setApproval(false)} onSubmit={async (params) => {

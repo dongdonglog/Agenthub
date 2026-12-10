@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, uploadZip, type Paged, type Skill } from "../api/client";
-import { Badge, Breadcrumbs, Button, Card, Input, PageHeader, Skeleton, Tabs, useAsync, useConfirm, useToast } from "../components/ui";
+import { Badge, Breadcrumbs, Button, Card, Input, PageHeader, Pagination, Skeleton, Tabs, useAsync, useConfirm, useToast } from "../components/ui";
 
 const statusLabel: Record<string, { label: string; kind: string }> = {
   active: { label: "可关联", kind: "ok" },
@@ -17,8 +17,13 @@ const formatBytes = (bytes: number) => {
 };
 
 export function Skills() {
-  const { data, loading, error, reload } = useAsync<Paged<Skill>>(() => api("/skills?page=1&size=100"), []);
+  const [page, setPage] = useState(1);
   const [filter, setFilter] = useState<"all" | "active" | "disabled" | "archived">("all");
+  const size = 20;
+  const { data, loading, error, reload } = useAsync<Paged<Skill>>(
+    () => api(`/skills?page=${page}&size=${size}&status=${filter}`),
+    [page, filter],
+  );
   const fileRef = useRef<HTMLInputElement>(null);
   const { show } = useToast();
   const confirm = useConfirm();
@@ -44,7 +49,7 @@ export function Skills() {
     }
   };
 
-  const items = (data?.items ?? []).filter((skill) => filter === "all" || skill.status === filter);
+  const items = data?.items ?? [];
 
   return (
     <div className="stack">
@@ -80,7 +85,7 @@ export function Skills() {
       <Card>
         <Tabs
           value={filter}
-          onChange={setFilter}
+          onChange={(next) => { setFilter(next); setPage(1); }}
           items={[
             { value: "all", label: "全部" },
             { value: "active", label: "可关联" },
@@ -127,6 +132,7 @@ export function Skills() {
             </table>
           </div>
         ) : null}
+        {data ? <Pagination page={page} size={size} total={data.total} onChange={setPage} /> : null}
       </Card>
     </div>
   );

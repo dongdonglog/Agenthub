@@ -23,7 +23,9 @@ func (s *Server) handleTasks(rw http.ResponseWriter, r *http.Request) {
 		if items == nil {
 			items = []store.ScheduledTask{}
 		}
-		writeJSON(rw, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+		page, size := pageParams(r, 20)
+		pageItems, total := slicePage(items, page, size)
+		writeJSON(rw, http.StatusOK, map[string]any{"items": pageItems, "total": total, "page": page, "size": size})
 		return
 	}
 	var body struct {

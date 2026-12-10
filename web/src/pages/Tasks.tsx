@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, type Task } from "../api/client";
-import { Badge, Breadcrumbs, Button, Card, Input, PageHeader, Select, Skeleton, Textarea, useAsync, useConfirm, useToast } from "../components/ui";
+import { api, type Paged, type Task } from "../api/client";
+import { Badge, Breadcrumbs, Button, Card, Input, PageHeader, Pagination, Select, Skeleton, Textarea, useAsync, useConfirm, useToast } from "../components/ui";
 
 export function Tasks() {
-  const { data, loading, error, reload } = useAsync<{ items: Task[] }>(() => api("/tasks"), []);
+  const [page, setPage] = useState(1);
+  const size = 20;
+  const { data, loading, error, reload } = useAsync<Paged<Task>>(() => api(`/tasks?page=${page}&size=${size}`), [page]);
   const { show } = useToast();
   const confirm = useConfirm();
 
@@ -55,6 +57,7 @@ export function Tasks() {
             </table>
           </div>
         ) : null}
+        {data ? <Pagination page={page} size={size} total={data.total} onChange={setPage} /> : null}
       </Card>
     </div>
   );

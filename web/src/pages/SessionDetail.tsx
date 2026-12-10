@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
-import { Badge, Breadcrumbs, Button, Card, CopyButton, Field, Input, PageHeader, Skeleton, useAsync, useConfirm, useToast } from "../components/ui";
+import { Badge, Breadcrumbs, Button, Card, CopyButton, Field, Input, PageHeader, Pagination, Skeleton, useAsync, useConfirm, useToast } from "../components/ui";
 
 type Message = { ID: string; Role: string; Text: string; CreatedAt: string; Status: string; MsgType: string };
 type Run = { ID: string; ChatID: string; Round: number; State: string; Output: string; Error: string; StartedAt: string; InputTokens: number; OutputTokens: number };
@@ -12,6 +12,11 @@ type Delivery = { IdempotencyKey: string; Kind: string; Name: string; State: str
 type RunDetail = { run: Run; events: RunEvent[]; artifacts: Artifact[]; deliveries: Delivery[] };
 
 export function SessionDetail() {
+  // 单会话可能积累上百条消息与运行，一次全渲染会让页面很长；这里做客户端分页。
+  const MESSAGE_PAGE_SIZE = 20;
+  const RUN_PAGE_SIZE = 20;
+  const [messagePage, setMessagePage] = useState(1);
+  const [runPage, setRunPage] = useState(1);
   const { id = "" } = useParams();
   const conv = decodeURIComponent(id);
   const { data, loading, error, reload } = useAsync<Detail>(() => api(`/sessions/${encodeURIComponent(conv)}`), [conv]);
@@ -105,7 +110,7 @@ export function SessionDetail() {
 
       <Card title={`消息 · ${data.messages.length}`}>
         <div className="stack" style={{ gap: 10 }}>
-          {data.messages.map((message) => (
+          {data.messages.slice((messagePage - 1) * MESSAGE_PAGE_SIZE, messagePage * MESSAGE_PAGE_SIZE).map((message) => (
             <div key={message.ID} style={{ borderBottom: "1px solid var(--border)", paddingBottom: 10 }}>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <Badge kind={message.Role === "assistant" ? "brand" : ""}>{message.Role === "assistant" ? "助手" : "用户"}</Badge>
@@ -116,6 +121,9 @@ export function SessionDetail() {
           ))}
           {data.messages.length === 0 ? <div className="muted">还没有消息</div> : null}
         </div>
+        {data.messages.length > MESSAGE_PAGE_SIZE ? (
+          <Pagination page={messagePage} size={MESSAGE_PAGE_SIZE} total={data.messages.length} onChange={setMessagePage} />
+        ) : null}
       </Card>
 
       <Card title={`运行 · ${data.runs.length}`}>
@@ -123,7 +131,7 @@ export function SessionDetail() {
           <table>
             <thead><tr><th>轮次</th><th>运行</th><th>状态</th><th>Token</th><th>开始</th><th>输出</th><th /></tr></thead>
             <tbody>
-              {data.runs.map((run) => (
+              {data.runs.slice((runPage - 1) * RUN_PAGE_SIZE, runPage * RUN_PAGE_SIZE).map((run) => (
                 <tr key={run.ID}>
                   <td className="mono">{run.Round ? `#${run.Round}` : "—"}</td>
                   <td className="mono">{run.ID}</td>
@@ -137,6 +145,9 @@ export function SessionDetail() {
             </tbody>
           </table>
         </div>
+        {data.runs.length > RUN_PAGE_SIZE ? (
+          <Pagination page={runPage} size={RUN_PAGE_SIZE} total={data.runs.length} onChange={setRunPage} />
+        ) : null}
       </Card>
 
       {selectedRun ? <RunDetailPanel runId={selectedRun} onClose={() => setSelectedRun("")} /> : null}

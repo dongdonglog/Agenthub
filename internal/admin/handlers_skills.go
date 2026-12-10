@@ -29,6 +29,16 @@ func (s *Server) handleSkills(rw http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// 状态筛选必须在分页之前：前端原来是对「当前页」再过滤，一分页就会漏数据。
+	if status := strings.TrimSpace(r.URL.Query().Get("status")); status != "" && status != "all" {
+		filtered := make([]Skill, 0, len(items))
+		for _, item := range items {
+			if item.Status == status {
+				filtered = append(filtered, item)
+			}
+		}
+		items = filtered
+	}
 	page, size := pageParams(r, 20)
 	pageItems, total := slicePage(items, page, size)
 	writeJSON(rw, http.StatusOK, map[string]any{"items": pageItems, "total": total, "page": page, "size": size})

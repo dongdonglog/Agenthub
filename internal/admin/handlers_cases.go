@@ -254,7 +254,9 @@ func (s *Server) handleReports(rw http.ResponseWriter, r *http.Request) {
 		c, _ := s.opts.Cases.GetCase(r.Context(), report.CaseID)
 		items = append(items, map[string]any{"report": report, "case": c})
 	}
-	writeJSON(rw, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	page, size := pageParams(r, 20)
+	pageItems, total := slicePage(items, page, size)
+	writeJSON(rw, http.StatusOK, map[string]any{"items": pageItems, "total": total, "page": page, "size": size})
 }
 
 func (s *Server) draftReport(ctx context.Context, c *store.Case) *store.CaseReport {

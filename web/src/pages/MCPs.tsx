@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type MCP, type Paged } from "../api/client";
-import { Badge, Breadcrumbs, Button, Card, Input, PageHeader, Select, Skeleton, useAsync, useConfirm, useToast } from "../components/ui";
+import { Badge, Breadcrumbs, Button, Card, Input, PageHeader, Pagination, Select, Skeleton, useAsync, useConfirm, useToast } from "../components/ui";
 
 export function MCPs() {
-  const { data, loading, error } = useAsync<Paged<MCP>>(() => api("/mcps?page=1&size=100"), []);
+  const [page, setPage] = useState(1);
+  const size = 20;
+  const { data, loading, error } = useAsync<Paged<MCP>>(() => api(`/mcps?page=${page}&size=${size}`), [page]);
   return (
     <div className="stack">
       <PageHeader
@@ -34,6 +36,7 @@ export function MCPs() {
             </table>
           </div>
         ) : null}
+        {data ? <Pagination page={page} size={size} total={data.total} onChange={setPage} /> : null}
       </Card>
     </div>
   );
