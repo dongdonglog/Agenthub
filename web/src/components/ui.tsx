@@ -224,11 +224,72 @@ export function Pagination({
   onChange: (page: number) => void;
 }) {
   const pages = Math.max(1, Math.ceil(total / size));
+  const [jump, setJump] = useState("");
+
+  // 页数多时逐页点太慢，允许直接输入页码跳转；越界自动收敛到 [1, pages]。
+  const go = () => {
+    const target = Number(jump);
+    if (!Number.isFinite(target)) return;
+    onChange(Math.min(pages, Math.max(1, Math.trunc(target))));
+    setJump("");
+  };
+
   return (
     <div className="pagination">
       <Button disabled={page <= 1} onClick={() => onChange(page - 1)}>上一页</Button>
       <span>第 {page} / {pages} 页 · 共 {total} 条</span>
       <Button disabled={page >= pages} onClick={() => onChange(page + 1)}>下一页</Button>
+      {pages > 1 ? (
+        <span className="page-jump">
+          跳至
+          <input
+            className="input page-jump-input"
+            inputMode="numeric"
+            value={jump}
+            placeholder={String(page)}
+            onChange={(event) => setJump(event.target.value.replace(/[^0-9]/g, ""))}
+            onKeyDown={(event) => { if (event.key === "Enter") go(); }}
+          />
+          页
+          <Button onClick={go} disabled={jump === ""}>跳转</Button>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+// Collapsible 渲染可能很长的文本，默认折叠并给出「展开全文」。
+//
+// @remarks 会话消息、案件事件与报告正文动辄上千字，一次展开会把页面拉得很长；
+// 只对超过阈值的内容折叠，短消息保持原样（不制造多余的点击）。
+export function Collapsible({
+  text,
+  limit = 320,
+  maxLines = 8,
+  empty = "（空）",
+}: {
+  text: string;
+  limit?: number;
+  maxLines?: number;
+  empty?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const body = text || empty;
+  const lines = body.split("\n").length;
+  const long = body.length > limit || lines > maxLines;
+  if (!long) {
+    return <div className="collapsible-body">{body}</div>;
+  }
+  const shown = open ? body : body.slice(0, limit);
+  return (
+    <div className="collapsible">
+      <div className="collapsible-body">
+        {shown}
+        {open ? null : "…"}
+      </div>
+      <button type="button" className="btn link collapsible-toggle" onClick={() => setOpen(!open)}>
+        {open ? "收起" : `展开全文（共 ${body.length} 字）`}
+      </button>
     </div>
   );
 }

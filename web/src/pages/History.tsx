@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, qs, type Generation, type Paged } from "../api/client";
-import { Badge, Breadcrumbs, Card, PageHeader, Pagination, Skeleton, useAsync } from "../components/ui";
+import { Badge, Breadcrumbs, Card, Collapsible, PageHeader, Pagination, Skeleton, useAsync } from "../components/ui";
 
 export function History() {
   const [page, setPage] = useState(1);
@@ -68,7 +68,7 @@ export function HistoryDetail() {
                 <Badge kind={message.Role === "assistant" ? "brand" : ""}>{message.Role}</Badge>
                 <span className="muted small">{new Date(message.CreatedAt).toLocaleString()}</span>
               </div>
-              <div style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{message.Text}</div>
+              <div style={{ marginTop: 6 }}><Collapsible text={message.Text} /></div>
             </div>
           ))}
         </div>

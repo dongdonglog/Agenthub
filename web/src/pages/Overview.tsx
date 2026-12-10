@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, type Overview as OverviewData, type QueueItem } from "../api/client";
-import { useAsync, Badge, Button, Card, PageHeader, Skeleton, useToast } from "../components/ui";
+import { useAsync, Badge, Button, Card, Collapsible, PageHeader, Skeleton, useToast } from "../components/ui";
 
 export function Overview() {
   const { data, loading, error, reload } = useAsync<OverviewData>(() => api("/overview"), []);
@@ -100,7 +100,7 @@ export function Overview() {
         <div className="row" style={{ marginTop: 12 }}>
           <Button className="primary" onClick={runTest} disabled={busy}>{busy ? "执行中…" : "试跑"}</Button>
         </div>
-        {answer ? <pre className="code-block" style={{ marginTop: 12, whiteSpace: "pre-wrap" }}>{answer}</pre> : null}
+        {answer ? <div className="code-block" style={{ marginTop: 12 }}><Collapsible text={answer} limit={600} maxLines={12} /></div> : null}
       </Card>
     </div>
   );

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
-import { Badge, Breadcrumbs, Button, Card, Field, Input, Modal, PageHeader, Pagination, Skeleton, useAsync, useToast } from "../components/ui";
+import { Badge, Breadcrumbs, Button, Card, Collapsible, Field, Input, Modal, PageHeader, Pagination, Skeleton, useAsync, useToast } from "../components/ui";
 import { severityKind, statusKind, type Approval, type CaseDetail as Detail } from "../types";
 
 export function CaseDetail() {
@@ -68,7 +68,7 @@ export function CaseDetail() {
         <Badge>{c.type}</Badge>
         {c.sla_due_at ? <span className={overdue ? "danger-text small" : "muted small"}>SLA {new Date(c.sla_due_at).toLocaleString()}{overdue ? "（已超时）" : ""}</span> : null}
       </div>
-      <Card title="摘要"><div style={{ whiteSpace: "pre-wrap" }}>{c.summary || c.title}</div></Card>
+      <Card title="摘要"><Collapsible text={c.summary || c.title} /></Card>
 
       {incident ? (
         <Card title="告警聚合" actions={<span className="muted small">按告警组去重 {incident.alert_count} 条</span>}>
@@ -140,7 +140,7 @@ export function CaseDetail() {
                   <tr key={event.id}>
                     <td className="nowrap muted">{new Date(event.created_at).toLocaleString()}</td>
                     <td>{event.kind}</td><td>{event.actor || "—"}</td>
-                    <td className="muted" style={{ maxWidth: 620, whiteSpace: "pre-wrap" }}>{event.text || "—"}</td>
+                    <td className="muted" style={{ maxWidth: 620 }}><Collapsible text={event.text} empty="—" limit={200} maxLines={4} /></td>
                   </tr>
                 ))}
               </tbody>

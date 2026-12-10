@@ -188,3 +188,12 @@ tbody tr:last-child td { border-bottom: 0; }
   .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
   .search { width: 100%; }
 }
+
+/* 分页跳转 */
+.page-jump { display: inline-flex; align-items: center; gap: 6px; }
+.page-jump-input { width: 64px; padding: 4px 8px; text-align: center; }
+
+/* 长文本折叠 */
+.collapsible { display: flex; flex-direction: column; gap: 4px; }
+.collapsible-body { white-space: pre-wrap; word-break: break-word; }
+.collapsible-toggle { font-size: 12px; align-self: flex-start; }

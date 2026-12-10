@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
-import { Badge, Breadcrumbs, Button, Card, CopyButton, Field, Input, PageHeader, Pagination, Skeleton, useAsync, useConfirm, useToast } from "../components/ui";
+import { Badge, Breadcrumbs, Button, Card, Collapsible, CopyButton, Field, Input, PageHeader, Pagination, Skeleton, useAsync, useConfirm, useToast } from "../components/ui";
 
 type Message = { ID: string; Role: string; Text: string; CreatedAt: string; Status: string; MsgType: string };
 type Run = { ID: string; ChatID: string; Round: number; State: string; Output: string; Error: string; StartedAt: string; InputTokens: number; OutputTokens: number };
@@ -116,7 +116,7 @@ export function SessionDetail() {
                 <Badge kind={message.Role === "assistant" ? "brand" : ""}>{message.Role === "assistant" ? "助手" : "用户"}</Badge>
                 <span className="muted small">{new Date(message.CreatedAt).toLocaleString()}</span>
               </div>
-              <div style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{message.Text || "（空）"}</div>
+              <div style={{ marginTop: 6 }}><Collapsible text={message.Text} /></div>
             </div>
           ))}
           {data.messages.length === 0 ? <div className="muted">还没有消息</div> : null}
