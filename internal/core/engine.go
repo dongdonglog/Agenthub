@@ -76,7 +76,11 @@ type Engine struct {
 	// 让 abort 文案不再一律写成「收到停止指令」。
 	stopReason    map[string]string
 	deliveryLease time.Duration
-	// leaseTTL 是会话执行租约的持有时长，需大于单次运行的最长耗时。
+	// leaseTTL 是会话执行租约的持有时长。
+	//
+	// @remarks 持有者每 10s 续租一次，所以 TTL 只需覆盖「续租间隔 + 抖动」。
+	// 它同时是进程被 kill 后残留租约的兜底回收窗口：这个值越大，重启后同一会话
+	// 的新消息排队越久（曾经 15 分钟，用户看到的就是「会话直接死了」）。
 	leaseTTL time.Duration
 	// staleRunAfter 是判定「运行已失去执行者」的阈值。
 	staleRunAfter time.Duration
@@ -143,7 +147,7 @@ func New(a agent.Agent, ch channel.Channel, log *slog.Logger) *Engine {
 		stopReason:         map[string]string{},
 		deliveryLease:      2 * time.Minute,
 		// 会话执行租约：跨实例互斥，需长于单次运行上限；运行期间由心跳续租。
-		leaseTTL: 15 * time.Minute,
+		leaseTTL: 3 * time.Minute,
 		// 按心跳判定执行者是否存活：心跳间隔 10s，超过 1 分钟没刷新即视为进程已消失。
 		// 这样卡片最迟在 1 分钟内被改成中断态，而不是一直停在「处理中」。
 		staleRunAfter: runHeartbeatTimeout,

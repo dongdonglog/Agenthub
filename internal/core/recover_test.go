@@ -26,7 +26,7 @@ func TestRecoverStaleRuns(t *testing.T) {
 	if err := store.Migrate(ctx, db, "../../migrations"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Pool().Exec(ctx, `TRUNCATE message_state, run_state, delivery_state`); err != nil {
+	if _, err := db.Pool().Exec(ctx, `TRUNCATE message_state, run_state, delivery_state, conversation_lease`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -50,6 +50,16 @@ func TestRecoverStaleRuns(t *testing.T) {
 		if err := journal.SaveRun(ctx, r); err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	// 死进程留下的租约：运行被 kill 后不会自己消失，会阻塞该会话的新消息。
+	// 回收死运行时必须把它一并清掉，否则消息要等到 TTL 过期才可能被调度。
+	if _, err := journal.TryAcquireConversationLease(ctx, stale.ConversationID, "dead-proc#dead", 15*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	// 活着的运行对应的租约不能被误删。
+	if _, err := journal.TryAcquireConversationLease(ctx, fresh.ConversationID, "live-proc#live", 15*time.Minute); err != nil {
+		t.Fatal(err)
 	}
 
 	ch := &captureChannel{}
@@ -78,6 +88,23 @@ func TestRecoverStaleRuns(t *testing.T) {
 	}
 	if got := byID["run_done"]; got == nil || got.State != "completed" {
 		t.Fatalf("终态运行不应被改写: %+v", got)
+	}
+
+	// 死运行的租约必须被清掉，活运行的租约必须保留。
+	var leased int
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM conversation_lease WHERE conversation_id = $1`,
+		stale.ConversationID).Scan(&leased); err != nil {
+		t.Fatal(err)
+	}
+	if leased != 0 {
+		t.Fatalf("死运行的会话租约没有被清除，新消息会被阻塞到 TTL 过期")
+	}
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM conversation_lease WHERE conversation_id = $1`,
+		fresh.ConversationID).Scan(&leased); err != nil {
+		t.Fatal(err)
+	}
+	if leased != 1 {
+		t.Fatalf("活运行的租约被误删了")
 	}
 
 	// 中断必须有结果说明（不变量：中断/失败都要有说明投递）。

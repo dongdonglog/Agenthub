@@ -129,7 +129,18 @@ func (e *Engine) RecoverStaleRuns(ctx context.Context) int {
 			delete(e.active, run.ConversationID)
 			delete(e.cancels, run.ConversationID)
 		}
+		// 会话是否还有活着的运行；没有才允许清租约。
+		idle := e.active[run.ConversationID] == ""
 		e.mu.Unlock()
+		if idle {
+			// 死进程留下的租约不会自己消失，要等 TTL 过期。期间该会话的新消息
+			// 只能排队（实测用户看到的现象是「会话直接死了」十几分钟）。
+			dropCtx, dropCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if err := e.journal.DropConversationLease(dropCtx, run.ConversationID); err != nil {
+				e.log.Warn("drop stale conversation lease failed", "conversation", run.ConversationID, "error", err)
+			}
+			dropCancel()
+		}
 		e.log.Warn("stale run recovered as interrupted", "run", run.ID, "conversation", run.ConversationID)
 		// 只标记确实不再被任何在执行运行占用的输入。
 		stopped := make([]string, 0, len(run.InputIDs))

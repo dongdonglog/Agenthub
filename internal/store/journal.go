@@ -136,6 +136,12 @@ func (j *Journal) RenewConversationLease(ctx context.Context, conv, owner string
 	return tag.RowsAffected() == 1, nil
 }
 
+// DropConversationLease 无条件清除会话租约；只用于确认执行者已死亡时。
+func (j *Journal) DropConversationLease(ctx context.Context, conv string) error {
+	_, err := j.pool.Exec(ctx, `DELETE FROM conversation_lease WHERE conversation_id = $1`, conv)
+	return err
+}
+
 // ReleaseConversationLease 释放自己持有的会话租约；过期由清理自然接管。
 func (j *Journal) ReleaseConversationLease(ctx context.Context, conv, owner string) error {
 	_, err := j.pool.Exec(ctx, `

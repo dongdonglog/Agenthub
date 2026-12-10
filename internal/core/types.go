@@ -191,6 +191,11 @@ type Journal interface {
 	TryAcquireConversationLease(ctx context.Context, conv, owner string, ttl time.Duration) (bool, error)
 	// RenewConversationLease 续租；false 表示租约已被别的实例接管。
 	RenewConversationLease(ctx context.Context, conv, owner string, ttl time.Duration) (bool, error)
+	// DropConversationLease 无条件清除某会话的租约，用于确认执行者已死亡时。
+	//
+	// @remarks 进程被 kill 后租约不会自己消失，要等到 TTL（15 分钟）过期；
+	// 期间该会话下一条消息只能排队。回收死运行时必须把它一并清掉。
+	DropConversationLease(ctx context.Context, conv string) error
 	// ReleaseConversationLease 释放自己持有的会话租约。
 	ReleaseConversationLease(ctx context.Context, conv, owner string) error
 	SaveGeneration(ctx context.Context, conversationID string, generation int) error
