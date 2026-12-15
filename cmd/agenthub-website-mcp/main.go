@@ -86,7 +86,6 @@ func main() {
 		GitToken:          os.Getenv(cfg.Website.GitTokenEnv),
 		AttachmentsDir:    filepath.Join(dataDir, "attachments"),
 		WorkDir:           workDir,
-		SkillDir:          filepath.Join(dataDir, "pi", "agent", "skills", "mindaxi-website-release"),
 		LiveURL:           cfg.Website.LiveURL,
 		ReleaseChats:      cfg.Website.ReleaseChats,
 		ReleaseUsers:      cfg.Website.ReleaseUsers,

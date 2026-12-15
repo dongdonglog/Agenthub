@@ -243,3 +243,36 @@ func TestRollbackIsIdempotentPerMessageAndChecksCommit(t *testing.T) {
 		t.Fatal("非法提交应被拒绝")
 	}
 }
+
+func TestExtractManifest(t *testing.T) {
+	files := map[string][]byte{
+		"index.html": []byte("a"), "region-de.html": []byte("b"), "favicon.ico": []byte("c"),
+		"_headers": []byte("d"), "_redirects": []byte("e"), "assets/a.png": []byte("f"),
+	}
+	info, err := extractManifest(writeZip(t, files))
+	if err != nil {
+		t.Fatalf("extractManifest: %v", err)
+	}
+	if info.Files != 6 || info.Assets != 1 {
+		t.Errorf("files/assets = %d/%d", info.Files, info.Assets)
+	}
+	if info.ContentSHA256 != "5dbceae5c37230cb91cc0c12abb6d2e196994484b8edb531a652f46d6170deee" {
+		t.Errorf("content hash 与规范清单不一致: %s", info.ContentSHA256)
+	}
+
+	missing := map[string][]byte{"index.html": []byte("a"), "region-de.html": []byte("b")}
+	if _, err := extractManifest(writeZip(t, missing)); err == nil {
+		t.Error("缺少必需文件应被拒绝")
+	}
+	bad := map[string][]byte{"Dockerfile": []byte("x")}
+	if _, err := extractManifest(writeZip(t, bad)); err == nil {
+		t.Error("白名单外文件应被拒绝")
+	}
+	empty := map[string][]byte{
+		"index.html": []byte("a"), "region-de.html": []byte("b"), "favicon.ico": []byte("c"),
+		"_headers": []byte("d"), "_redirects": []byte("e"), "assets/a.png": {},
+	}
+	if _, err := extractManifest(writeZip(t, empty)); err == nil {
+		t.Error("空素材应被拒绝")
+	}
+}

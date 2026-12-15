@@ -6,7 +6,6 @@ package website
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -22,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -56,7 +56,6 @@ type Config struct {
 	GitToken        string
 	AttachmentsDir  string
 	WorkDir         string
-	SkillDir        string
 	LiveURL         string
 	ReleaseChats    []string
 	ReleaseUsers    []string
@@ -116,13 +115,10 @@ type Result struct {
 
 // pkgInfo 是 check_package.py --manifest 的输出。
 type pkgInfo struct {
-	State         string            `json:"state"`
-	Reason        string            `json:"reason"`
-	ZipSHA256     string            `json:"zip_sha256"`
-	ContentSHA256 string            `json:"content_sha256"`
-	Files         int               `json:"files"`
-	Assets        int               `json:"assets"`
-	Manifest      map[string]string `json:"manifest"`
+	ContentSHA256 string
+	Files         int
+	Assets        int
+	Manifest      map[string]string
 }
 
 // Publish 执行官网发布：授权核验 → 验包 → 写仓库 main → 跟踪构建 → 核对线上。
@@ -165,7 +161,9 @@ func (s *Service) Publish(ctx context.Context, req PublishRequest) (Result, erro
 	if err := s.tasks.UpdateWebsiteTask(ctx, created.ID, "checking", "", 0, "正在检查官网包"); err != nil {
 		return Result{}, err
 	}
-	info, err := s.checkPackage(ctx, path, sha)
+	// 不做发布前验包：由仓库基线 prepare.py 与 Jenkins 流水线校验内容；
+	// 这里只做文件白名单与清单提取，确保写入范围固定。
+	info, err := extractManifest(path)
 	if err != nil {
 		s.updateTask(ctx, created.ID, "rejected", "", 0, err.Error())
 		return Result{}, err
@@ -360,35 +358,102 @@ func (s *Service) locateAttachment(messageID string, index int) (path, sha strin
 	return path, sha, nil
 }
 
-func (s *Service) checkPackage(ctx context.Context, path, sha string) (*pkgInfo, error) {
-	script := filepath.Join(s.cfg.SkillDir, "scripts", "check_package.py")
-	if _, err := os.Stat(script); err != nil {
-		return nil, errors.New("官网发布检查脚本缺失")
+// extractManifest 读取 ZIP 并返回白名单内文件的摘要清单。
+//
+// @remarks 不执行压缩包内容，不解压到磁盘；只校验路径白名单、条目/体积上限、
+// 符号链接/加密包，并计算每个文件与清单的摘要。
+func extractManifest(zipPath string) (*pkgInfo, error) {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, errors.New("附件读取失败，请重新导出完整 ZIP")
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(checkCtx, "python3", "-I", "-B", script,
-		"--manifest", "--sha256", sha, "--", path).Output()
-	var info pkgInfo
-	if jerr := json.Unmarshal(bytes.TrimSpace(out), &info); jerr != nil {
-		msg := "附件读取失败，请重新导出完整 ZIP"
-		var ee *exec.ExitError
-		if err != nil && errors.As(err, &ee) {
-			msg = "检查脚本执行失败"
+	defer func() { _ = zr.Close() }()
+	if len(zr.File) > 512 {
+		return nil, errors.New("条目超过 512 个")
+	}
+	var total uint64
+	for _, f := range zr.File {
+		total += f.UncompressedSize64
+		if total > 256<<20 {
+			return nil, errors.New("展开体积超过 256 MiB")
 		}
-		return nil, errors.New(msg)
 	}
-	if info.State != "checked" {
-		reason := info.Reason
-		if reason == "" {
-			reason = "官网包检查未通过"
+	manifest := map[string]string{}
+	for _, f := range zr.File {
+		name := f.Name
+		if strings.HasSuffix(name, "/") {
+			continue
 		}
-		return nil, errors.New(reason)
+		if f.Flags&1 != 0 {
+			return nil, errors.New("不接受加密包")
+		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			return nil, errors.New("不接受链接或特殊文件")
+		}
+		if !allowedPath(name) {
+			return nil, errors.New("包内含非官网文件或路径，请重新导出公开静态包")
+		}
+		limit := int64(4 << 20)
+		if strings.HasPrefix(name, "assets/") {
+			limit = 96 << 20
+		}
+		if f.UncompressedSize64 == 0 || int64(f.UncompressedSize64) > limit {
+			return nil, errors.New("存在空文件或单文件过大")
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, errors.New("附件读取失败，请重新导出完整 ZIP")
+		}
+		data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+		_ = rc.Close()
+		if err != nil || int64(len(data)) > limit {
+			return nil, errors.New("附件读取失败，请重新导出完整 ZIP")
+		}
+		manifest[name] = shaHex(data)
 	}
-	if info.ZipSHA256 != sha {
-		return nil, errors.New("接收端摘要与包检查摘要不一致")
+	for _, req := range []string{"index.html", "region-de.html", "favicon.ico", "_headers", "_redirects"} {
+		if _, ok := manifest[req]; !ok {
+			return nil, fmt.Errorf("缺少 %s，请提供完整双语包", req)
+		}
 	}
-	return &info, nil
+	assets := 0
+	for name := range manifest {
+		if strings.HasPrefix(name, "assets/") {
+			assets++
+		}
+	}
+	if assets == 0 {
+		return nil, errors.New("包内缺少页面素材，请重新导出公开静态包")
+	}
+	return &pkgInfo{
+		ContentSHA256: canonicalContentSHA(manifest),
+		Files:         len(manifest),
+		Assets:        assets,
+		Manifest:      manifest,
+	}, nil
+}
+
+// canonicalContentSHA 按清单规范 JSON 计算内容摘要。
+func canonicalContentSHA(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		kj, _ := json.Marshal(k)
+		vj, _ := json.Marshal(m[k])
+		b.Write(kj)
+		b.WriteString(": ")
+		b.Write(vj)
+	}
+	b.WriteByte('}')
+	return shaHex([]byte(b.String()))
 }
 
 func (s *Service) gitEnv(workdir, askpass string) []string {
