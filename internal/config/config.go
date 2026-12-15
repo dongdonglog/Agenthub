@@ -61,6 +61,7 @@ type Config struct {
 	AIOps            AIOpsConfig         `yaml:"aiops"`
 	HA               HAConfig            `yaml:"ha"`
 	Support          SupportConfig       `yaml:"support"`
+	Website          WebsiteConfig       `yaml:"website"`
 	Observability    ObservabilityConfig `yaml:"observability"`
 	Log              LogConfig           `yaml:"log"`
 }
@@ -75,6 +76,31 @@ type AIOpsConfig struct {
 	MaxAlerts      int               `yaml:"max_alerts"`
 	RatePerMin     int               `yaml:"rate_per_min"`
 	SourceTokens   map[string]string `yaml:"source_tokens"`
+}
+
+// WebsiteConfig 是官网受控发布配置。
+//
+// @remarks 发布动作由 Go 执行（MCP 工具），模型只提交请求；权限以
+// 平台事件里稳定的群/发送者 ID 为准，空清单表示全部拒绝（fail closed）。
+type WebsiteConfig struct {
+	// ReleaseChats 是允许发起发布的群 ID 白名单。
+	ReleaseChats []string `yaml:"release_chats"`
+	// ReleaseUsers 是允许发起发布的发送者 open_id 白名单。
+	ReleaseUsers []string `yaml:"release_users"`
+	// RollbackUsers 是允许发起恢复（回滚）的发送者 open_id 白名单。
+	RollbackUsers []string `yaml:"rollback_users"`
+	// RepoURL 固定为官网前端仓库地址。
+	RepoURL string `yaml:"repo_url"`
+	// Branch 固定为发布分支，默认 main。
+	Branch string `yaml:"branch"`
+	// JenkinsJob 是官网前端发布流水线作业名。
+	JenkinsJob string `yaml:"jenkins_job"`
+	// GitTokenEnv 是存放 GitLab 访问令牌的环境变量名。
+	GitTokenEnv string `yaml:"git_token_env"`
+	// WorkDir 是发布动作的隔离工作目录。
+	WorkDir string `yaml:"work_dir"`
+	// LiveURL 是官网正式入口，用于上线后核对页面摘要。
+	LiveURL string `yaml:"live_url"`
 }
 
 // HAConfig 是单活入口选主配置。
@@ -299,6 +325,12 @@ func defaults() Config {
 			FirstByteTimeoutSeconds:  300,
 			StreamIdleTimeoutSeconds: 120,
 		},
+		Website: WebsiteConfig{
+			RepoURL:     "https://gitlab.mango-robotics.com/official-website/frontend.git",
+			Branch:      "main",
+			JenkinsJob:  "pro-official-website-web",
+			GitTokenEnv: "AGENTHUB_WEBSITE_GIT_TOKEN",
+		},
 		Log: LogConfig{Level: "info", Format: "json"},
 	}
 }
@@ -344,6 +376,15 @@ func applyEnv(cfg *Config) {
 	setStr(&cfg.Pi.SessionDir, "PI_SESSION_DIR")
 	setStr(&cfg.Pi.WorkspaceDir, "PI_WORKSPACE_DIR")
 	setStr(&cfg.Pi.Isolation, "PI_ISOLATION")
+	setList(&cfg.Website.ReleaseChats, "AGENTHUB_WEBSITE_RELEASE_CHATS")
+	setList(&cfg.Website.ReleaseUsers, "AGENTHUB_WEBSITE_RELEASE_USERS")
+	setList(&cfg.Website.RollbackUsers, "AGENTHUB_WEBSITE_ROLLBACK_USERS")
+	setStr(&cfg.Website.RepoURL, "AGENTHUB_WEBSITE_REPO_URL")
+	setStr(&cfg.Website.Branch, "AGENTHUB_WEBSITE_BRANCH")
+	setStr(&cfg.Website.JenkinsJob, "AGENTHUB_WEBSITE_JENKINS_JOB")
+	setStr(&cfg.Website.GitTokenEnv, "AGENTHUB_WEBSITE_GIT_TOKEN_ENV")
+	setStr(&cfg.Website.WorkDir, "AGENTHUB_WEBSITE_WORK_DIR")
+	setStr(&cfg.Website.LiveURL, "AGENTHUB_WEBSITE_LIVE_URL")
 	setInt(&cfg.Pi.TimeoutSeconds, "PI_TIMEOUT_SECONDS")
 	setStr(&cfg.Dingtalk.ClientID, "DINGTALK_CLIENT_ID")
 	setStr(&cfg.Dingtalk.ClientSecret, "DINGTALK_CLIENT_SECRET")
@@ -478,6 +519,18 @@ func (c *Config) Validate() error {
 	}
 	if c.Agent.StreamIdleTimeoutSeconds < 0 {
 		return errors.New("stream_idle_timeout_seconds 不能为负数")
+	}
+	if c.Website.RepoURL == "" {
+		c.Website.RepoURL = "https://gitlab.mango-robotics.com/official-website/frontend.git"
+	}
+	if c.Website.Branch == "" {
+		c.Website.Branch = "main"
+	}
+	if c.Website.JenkinsJob == "" {
+		c.Website.JenkinsJob = "pro-official-website-web"
+	}
+	if c.Website.GitTokenEnv == "" {
+		c.Website.GitTokenEnv = "AGENTHUB_WEBSITE_GIT_TOKEN"
 	}
 	if c.BusinessTimezone != "" {
 		if _, err := time.LoadLocation(c.BusinessTimezone); err != nil {

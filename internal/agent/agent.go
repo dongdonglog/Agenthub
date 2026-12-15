@@ -14,7 +14,9 @@ import (
 
 // Message 是交给执行器的一条输入消息。
 type Message struct {
-	ID          string
+	ID string
+	// ExternalID 是通道侧原始消息 ID（如飞书 om_xxx），供受控动作核对可信上下文。
+	ExternalID  string
 	Role        string
 	Text        string
 	Attachments []channel.Attachment

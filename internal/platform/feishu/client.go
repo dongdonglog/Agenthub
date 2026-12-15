@@ -385,6 +385,12 @@ type Quoted struct {
 	Text string
 	// FromBot 表示这条消息由应用发出。
 	FromBot bool
+	// MessageID 是被引用消息的 ID。
+	MessageID string
+	// ChatID 是被引用消息所在群。
+	ChatID string
+	// Attachments 是被引用消息里的附件（文件/图片等）。
+	Attachments []channel.Attachment
 }
 
 // GetMessage 读取一条消息，用于补齐引用上下文。
@@ -396,6 +402,7 @@ func (c *Client) GetMessage(ctx context.Context, messageID string) (Quoted, erro
 		Data struct {
 			Items []struct {
 				MsgType string `json:"msg_type"`
+				ChatID  string `json:"chat_id"`
 				Body    struct {
 					Content string `json:"content"`
 				} `json:"body"`
@@ -413,10 +420,17 @@ func (c *Client) GetMessage(ctx context.Context, messageID string) (Quoted, erro
 		return Quoted{}, fmt.Errorf("消息不存在")
 	}
 	item := out.Data.Items[0]
-	text, _ := extractContent(Message{MessageType: item.MsgType, Content: item.Body.Content})
+	text, attachments := extractContent(Message{MessageType: item.MsgType, Content: item.Body.Content})
+	for i := range attachments {
+		attachments[i].MessageID = messageID
+		attachments[i].Index = i
+	}
 	return Quoted{
-		Text:    strings.TrimSpace(text),
-		FromBot: item.Sender.SenderType == "app" || item.Sender.ID == c.appID,
+		Text:        strings.TrimSpace(text),
+		FromBot:     item.Sender.SenderType == "app" || item.Sender.ID == c.appID,
+		MessageID:   messageID,
+		ChatID:      item.ChatID,
+		Attachments: attachments,
 	}, nil
 }
 

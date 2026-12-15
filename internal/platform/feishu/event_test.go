@@ -118,6 +118,9 @@ func TestParseImageAndFile(t *testing.T) {
 	if !ok || len(msg.Attachments) != 1 || msg.Attachments[0].Name != "日志.mcap" {
 		t.Fatalf("file 解析失败: %+v", msg)
 	}
+	if msg.Attachments[0].MessageID != "om_5" || msg.Attachments[0].Index != 0 {
+		t.Fatalf("附件应带所属消息 ID 与序号: %+v", msg.Attachments[0])
+	}
 }
 
 func TestParsePost(t *testing.T) {

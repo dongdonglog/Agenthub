@@ -400,7 +400,14 @@ func (r *Runtime) runProcess(ctx context.Context, ws, session, prompt string, in
 	if current := os.Getenv("PATH"); current != "" {
 		pathValue += string(os.PathListSeparator) + current
 	}
+	var msgIDs []string
+	for _, m := range in.Messages {
+		if m.ExternalID != "" {
+			msgIDs = append(msgIDs, m.ExternalID)
+		}
+	}
 	env := []string{
+		"AGENTHUB_MESSAGE_IDS=" + strings.Join(msgIDs, ","),
 		"PATH=" + pathValue,
 		"PI_PROVIDER=" + provider,
 		"PI_MODEL=" + model,

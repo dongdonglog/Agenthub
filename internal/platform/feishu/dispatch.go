@@ -2,6 +2,8 @@ package feishu
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,7 +96,7 @@ func (d *Dispatcher) HandleEvent(ctx context.Context, p *Payload) error {
 		return nil
 	}
 	if msg.ParentID != "" && d.opts.Client != nil {
-		quoteCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		quoteCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		if quoted, err := d.opts.Client.GetMessage(quoteCtx, msg.ParentID); err == nil {
 			if quoted.Text != "" {
 				msg.Text = "（引用消息：" + quoted.Text + "）\n" + msg.Text
@@ -102,6 +104,17 @@ func (d *Dispatcher) HandleEvent(ctx context.Context, p *Payload) error {
 			// 回复机器人的消息视为与 @机器人 等价，方便连续追问。
 			if quoted.FromBot {
 				msg.MentionsBot = true
+			}
+			// 引用消息的附件与当前命令消息分属两条事件：把被引用消息的附件
+			// 一并带入，后续下载与受控动作按附件自己的 message_id 定位。
+			// 只接受同群引用：跨群引用不能作为发布输入。
+			if len(quoted.Attachments) > 0 && (quoted.ChatID == "" || quoted.ChatID == msg.Chat.ID) {
+				for _, a := range quoted.Attachments {
+					if a.MessageID == "" {
+						a.MessageID = quoted.MessageID
+					}
+					msg.Attachments = append(msg.Attachments, a)
+				}
 			}
 		}
 		cancel()
@@ -210,32 +223,74 @@ var unsafePath = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 // fetchAttachments 把附件流式下载到本地并回填路径。
 //
 // @remarks 单个附件失败只记录日志，消息仍会入队；模型会看到"未下载成功"。
-func (d *Dispatcher) fetchAttachments(ctx context.Context, msg *channel.Inbound) {
-	dir := filepath.Join(d.opts.AttachmentsDir, unsafePath.ReplaceAllString(msg.ExternalID, "_"))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		d.log.Error("create attachment dir failed", "error", err)
-		return
+// maxAttachmentBytes 是单个附件的下载上限。
+//
+// @remarks 与官网发布技能的 ZIP 上限（128 MiB）对齐；超过上限直接拒绝落盘，
+// 避免把超大文件写满数据卷。
+const maxAttachmentBytes = 128 << 20
+
+// errAttachmentTooLarge 表示下载超过上限。
+var errAttachmentTooLarge = errors.New("附件超过 128 MiB 上限")
+
+// limitedWriter 在写入超过上限时返回错误，用于截断过大的下载。
+type limitedWriter struct {
+	W       io.Writer
+	Remain  int64
+	tooMany bool
+}
+
+func (l *limitedWriter) Write(p []byte) (int, error) {
+	if l.Remain <= 0 {
+		l.tooMany = true
+		return 0, errAttachmentTooLarge
 	}
+	if int64(len(p)) > l.Remain {
+		n, _ := l.W.Write(p[:l.Remain])
+		l.Remain -= int64(n)
+		l.tooMany = true
+		return n, errAttachmentTooLarge
+	}
+	n, err := l.W.Write(p)
+	l.Remain -= int64(n)
+	return n, err
+}
+
+func (d *Dispatcher) fetchAttachments(ctx context.Context, msg *channel.Inbound) {
 	for i := range msg.Attachments {
 		a := &msg.Attachments[i]
 		if a.FileKey == "" {
+			continue
+		}
+		sourceID := a.MessageID
+		if sourceID == "" {
+			sourceID = msg.ExternalID
+		}
+		dir := filepath.Join(d.opts.AttachmentsDir, unsafePath.ReplaceAllString(sourceID, "_"))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			d.log.Error("create attachment dir failed", "error", err)
 			continue
 		}
 		name := unsafePath.ReplaceAllString(a.Name, "_")
 		if name == "" {
 			name = unsafePath.ReplaceAllString(a.FileKey, "_")
 		}
-		path := filepath.Join(dir, fmt.Sprintf("%d_%s", i, name))
+		index := a.Index
+		if index == 0 && i != 0 {
+			index = i
+		}
+		path := filepath.Join(dir, fmt.Sprintf("%d_%s", index, name))
 		file, err := os.Create(path)
 		if err != nil {
 			d.log.Error("create attachment failed", "error", err, "path", path)
 			continue
 		}
-		n, err := d.opts.Client.DownloadResource(ctx, msg.ExternalID, a.FileKey, a.Kind, file)
+		hasher := sha256.New()
+		limited := &limitedWriter{W: io.MultiWriter(file, hasher), Remain: maxAttachmentBytes}
+		n, err := d.opts.Client.DownloadResource(ctx, sourceID, a.FileKey, a.Kind, limited)
 		closeErr := file.Close()
-		if err != nil || closeErr != nil {
+		if err != nil || closeErr != nil || limited.tooMany {
 			_ = os.Remove(path)
-			d.log.Warn("download attachment failed", "message", msg.ExternalID, "file", a.Name, "error", err)
+			d.log.Warn("download attachment failed", "message", sourceID, "file", a.Name, "error", err)
 			continue
 		}
 		// 飞书不告诉我们图片真实格式（image_key 无扩展名），按内容纠正后缀，
@@ -252,7 +307,8 @@ func (d *Dispatcher) fetchAttachments(ctx context.Context, msg *channel.Inbound)
 		}
 		a.Path = path
 		a.Size = n
-		d.log.Info("attachment saved", "message", msg.ExternalID, "name", filepath.Base(path), "bytes", n)
+		a.SHA256 = hex.EncodeToString(hasher.Sum(nil))
+		d.log.Info("attachment saved", "message", sourceID, "name", filepath.Base(path), "bytes", n, "sha256", a.SHA256[:12])
 	}
 }
 

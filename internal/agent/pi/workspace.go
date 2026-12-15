@@ -93,8 +93,19 @@ func copyFile(src, dst string) error {
 	return nil
 }
 
+// linkedAttachment 是链接到工作区后的附件元数据。
+//
+// @remarks message_id/index/sha256 是受控动作（如官网发布）定位附件的可信参数，
+// 需要暴露给模型原样传递，而不是让模型从文件名猜测。
+type linkedAttachment struct {
+	Name      string
+	MessageID string
+	Index     int
+	SHA256    string
+}
+
 // buildAgentsMD 生成会话级 AGENTS.md。
-func buildAgentsMD(conv string, generation int, attachments []string, senders []string) string {
+func buildAgentsMD(conv string, generation int, attachments []linkedAttachment, senders []string) string {
 	var b strings.Builder
 	b.WriteString("# 会话上下文\n\n")
 	b.WriteString("本文件由 AgentHub 生成，描述本次会话的输入与约束。\n\n")
@@ -103,6 +114,7 @@ func buildAgentsMD(conv string, generation int, attachments []string, senders []
 	b.WriteString("- 需要多条回复时用单独一行 `---SPLIT---` 分隔；\n")
 	b.WriteString("- 附件位于 `attachments/`，只读；\n")
 	b.WriteString("- 需要交付给用户的文件写入 `submit/`（本次运行的产物目录），文件名直接可读；\n")
+	b.WriteString("- 附件元数据里的 message_id / index / sha256 用于受控动作参数，必须原样传递；\n")
 	b.WriteString("- 不要使用历史运行产生的 outbox 绝对路径。\n")
 	if len(senders) > 0 {
 		b.WriteString("\n## 本批发送者\n\n")
@@ -112,21 +124,25 @@ func buildAgentsMD(conv string, generation int, attachments []string, senders []
 	}
 	if len(attachments) > 0 {
 		b.WriteString("\n## 附件\n\n")
-		for _, name := range attachments {
-			b.WriteString("- attachments/" + name + "\n")
+		for _, a := range attachments {
+			line := "- attachments/" + a.Name
+			if a.MessageID != "" {
+				line += fmt.Sprintf("（message_id=%s, index=%d, sha256=%s）", a.MessageID, a.Index, a.SHA256)
+			}
+			b.WriteString(line + "\n")
 		}
 	}
 	return b.String()
 }
 
-// linkAttachments 把入站附件链接到工作区只读目录，返回文件名列表。
-func linkAttachments(ws string, messages []agent.Message) []string {
+// linkAttachments 把入站附件链接到工作区只读目录，返回附件元数据列表。
+func linkAttachments(ws string, messages []agent.Message) []linkedAttachment {
 	dir := filepath.Join(ws, "attachments")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil
 	}
 	seen := map[string]bool{}
-	var names []string
+	var names []linkedAttachment
 	for _, m := range messages {
 		for _, a := range m.Attachments {
 			if a.Path == "" {
@@ -147,16 +163,14 @@ func linkAttachments(ws string, messages []agent.Message) []string {
 			}
 			seen[name] = true
 			dest := filepath.Join(dir, name)
-			if _, err := os.Stat(dest); err == nil {
-				names = append(names, name)
-				continue
-			}
-			if err := os.Link(a.Path, dest); err != nil {
-				if err := copyFile(a.Path, dest); err != nil {
-					continue
+			if _, err := os.Stat(dest); err != nil {
+				if err := os.Link(a.Path, dest); err != nil {
+					if err := copyFile(a.Path, dest); err != nil {
+						continue
+					}
 				}
 			}
-			names = append(names, name)
+			names = append(names, linkedAttachment{Name: name, MessageID: a.MessageID, Index: a.Index, SHA256: a.SHA256})
 		}
 	}
 	return names

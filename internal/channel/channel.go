@@ -31,6 +31,15 @@ type Attachment struct {
 	Size    int64
 	// Path 是通道落盘后的本地路径；为空表示未下载成功。
 	Path string
+	// MessageID 是附件所属消息的外部 ID。
+	//
+	// @remarks 引用消息的附件与当前命令消息分属两条事件：下载和受控动作都必须
+	// 用附件自己的消息 ID，不能一律用当前消息的 ID。
+	MessageID string
+	// Index 是附件在所属消息内的序号，与 MessageID 一起唯一定位附件。
+	Index int
+	// SHA256 是接收端下载后计算的原始内容摘要（小写十六进制）。
+	SHA256 string
 }
 
 // Inbound 是通道转换后的标准入站消息。

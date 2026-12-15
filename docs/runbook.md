@@ -190,6 +190,15 @@ curl -s https://open.feishu.cn/open-apis/bot/v3/info -H "Authorization: Bearer $
 | `AGENTHUB_K8S_ENABLED` | `false` | 启用 K8s 只读工具 |
 | `AGENTHUB_KUBECTL_BIN` | `kubectl` | kubectl 路径 |
 | `AGENTHUB_K8S_NAMESPACES` | 空 | 受控动作允许的 namespace |
+| `AGENTHUB_WEBSITE_RELEASE_CHATS` | 空 | 允许发起官网发布的群 ID 白名单（空 = 全部拒绝） |
+| `AGENTHUB_WEBSITE_RELEASE_USERS` | 空 | 允许发起官网发布的发送者 open_id 白名单 |
+| `AGENTHUB_WEBSITE_ROLLBACK_USERS` | 空 | 允许发起官网恢复的发送者 open_id 白名单 |
+| `AGENTHUB_WEBSITE_REPO_URL` | 官方前端仓库 | 官网发布固定写入的 GitLab 仓库 |
+| `AGENTHUB_WEBSITE_BRANCH` | `main` | 官网发布分支 |
+| `AGENTHUB_WEBSITE_JENKINS_JOB` | `pro-official-website-web` | 官网发布流水线作业名 |
+| `AGENTHUB_WEBSITE_GIT_TOKEN_ENV` | `AGENTHUB_WEBSITE_GIT_TOKEN` | 存放 GitLab 令牌的环境变量名 |
+| `AGENTHUB_WEBSITE_WORK_DIR` | `<data>/website-release` | 官网发布隔离工作目录 |
+| `AGENTHUB_WEBSITE_LIVE_URL` | 空 | 官网正式入口，用于发布后核对页面摘要；为空时核对不通过 |
 | `AGENTHUB_OPS_MCP_BIN` | 同目录 | agenthub-ops-mcp 路径 |
 | `AGENTHUB_PI_PACKAGE` | 同目录/当前目录 | pi-package 资源目录 |
 | `DINGTALK_GROUP_OPEN` | `false` | 钉钉群内免用户白名单；仍受群白名单限制 |

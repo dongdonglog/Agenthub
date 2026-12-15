@@ -275,7 +275,7 @@ func (e *Engine) runBatch(ctx context.Context, conv string) error {
 	}
 	for _, m := range batch {
 		input.Messages = append(input.Messages, agent.Message{
-			ID: m.ID, Text: m.Text, Attachments: m.Attachments,
+			ID: m.ID, ExternalID: m.ExternalID, Text: m.Text, Attachments: m.Attachments,
 			Sender: m.SenderOpenID, SenderName: m.SenderName, SentByAdmin: m.SentByAdmin,
 		})
 	}

@@ -90,6 +90,11 @@ func ParseMessage(p *Payload, botOpenID string) (channel.Inbound, bool) {
 	}
 
 	text, attachments := extractContent(msg)
+	// 附件必须带上所属消息 ID 与消息内序号：引用消息的附件原消息是另一条。
+	for i := range attachments {
+		attachments[i].MessageID = msg.MessageID
+		attachments[i].Index = i
+	}
 	mentionsBot := false
 	if len(msg.Mentions) > 0 {
 		if botOpenID == "" {
