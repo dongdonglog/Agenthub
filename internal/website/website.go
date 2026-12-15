@@ -42,6 +42,7 @@ var (
 	assetRE     = regexp.MustCompile(`^assets/[A-Za-z0-9_][A-Za-z0-9_.-]{0,179}\.(?:jpg|jpeg|png|webp|ico|mp4|bin)$`)
 	unsafeChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 	commitRE    = regexp.MustCompile(`^[a-f0-9]{40}$`)
+	shaRE       = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
 
 // Config 是受控发布端的固定配置与权限清单。
@@ -136,7 +137,7 @@ func (s *Service) Publish(ctx context.Context, req PublishRequest) (Result, erro
 	if req.AttachmentMessageID == "" {
 		return Result{}, errors.New("缺少附件消息 ID")
 	}
-	if !commitRE.MatchString(strings.ToLower(req.ExpectedSHA256)) {
+	if !shaRE.MatchString(strings.ToLower(req.ExpectedSHA256)) {
 		return Result{}, errors.New("expected_sha256 必须是 64 位小写十六进制")
 	}
 	sha := strings.ToLower(req.ExpectedSHA256)
@@ -307,7 +308,7 @@ func (s *Service) updateTask(ctx context.Context, id, state, commit string, buil
 	if s.tasks == nil {
 		return
 	}
-	s.updateTask(ctx, id, state, commit, build, detail)
+	_ = s.tasks.UpdateWebsiteTask(ctx, id, state, commit, build, detail)
 }
 
 func (s *Service) createTask(ctx context.Context, t *store.WebsiteTask) (*store.WebsiteTask, bool, error) {
