@@ -62,6 +62,31 @@ func (j *Journal) ListGenerationMessages(ctx context.Context, conv string, gener
 	return out, rows.Err()
 }
 
+// ListConversationMessages 读取一个会话所有代的全部消息（按时间升序）。
+//
+// 管理台的会话详情不应依赖被裁剪到 100 条的内存副本；这里按上限从数据库读取，
+// 保留跨代历史，供页面客户端分页展示。
+func (j *Journal) ListConversationMessages(ctx context.Context, conv string, limit int) ([]core.Message, error) {
+	rows, err := j.pool.Query(ctx, `
+		SELECT `+messageColumns+`
+		FROM message_state
+		WHERE conversation_id = $1
+		ORDER BY created_at ASC, id ASC LIMIT $2`, conv, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []core.Message
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *m)
+	}
+	return out, rows.Err()
+}
+
 // AuditEntry 是一条管理面审计记录。
 type AuditEntry struct {
 	ID        int64     `json:"id"`

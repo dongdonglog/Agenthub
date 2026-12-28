@@ -121,9 +121,8 @@ func (s *Server) handleSession(rw http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var messages []*core.Message
 	// 数据库保留完整消息；内存按会话裁剪到 100 条，详情页不能只看内存副本。
-	currentGeneration := s.engine.Generation(id)
-	if s.opts.HistoryMessages != nil {
-		if dbMessages, err := s.opts.HistoryMessages(r.Context(), id, currentGeneration); err == nil && len(dbMessages) > 0 {
+	if s.opts.Journal != nil {
+		if dbMessages, err := s.opts.Journal.ListConversationMessages(r.Context(), id, 1000); err == nil && len(dbMessages) > 0 {
 			for i := range dbMessages {
 				m := dbMessages[i]
 				messages = append(messages, &m)
