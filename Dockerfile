@@ -24,6 +24,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
     -o /out/agentd ./cmd/agentd
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/agenthub-ops-mcp ./cmd/agenthub-ops-mcp
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/agenthub-website-mcp ./cmd/agenthub-website-mcp
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/agenthub-skill-mcp ./cmd/agenthub-skill-mcp
 RUN mkdir -p /out/data
 
 # 运行：Node 22 + pi 1.4.0 + 常用命令行工具链
@@ -64,6 +65,7 @@ WORKDIR /app
 COPY --from=build /out/agentd /app/agentd
 COPY --from=build /out/agenthub-ops-mcp /app/agenthub-ops-mcp
 COPY --from=build /out/agenthub-website-mcp /app/agenthub-website-mcp
+COPY --from=build /out/agenthub-skill-mcp /app/agenthub-skill-mcp
 COPY migrations /app/migrations
 COPY pi-package /app/pi-package
 # 导出飞书技能，并把 CLI 换成带写权限护栏的包装。

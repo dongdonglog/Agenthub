@@ -62,6 +62,7 @@ type Config struct {
 	HA               HAConfig            `yaml:"ha"`
 	Support          SupportConfig       `yaml:"support"`
 	Website          WebsiteConfig       `yaml:"website"`
+	Skills           SkillUpdateConfig   `yaml:"skills"`
 	Observability    ObservabilityConfig `yaml:"observability"`
 	Log              LogConfig           `yaml:"log"`
 }
@@ -101,6 +102,16 @@ type WebsiteConfig struct {
 	WorkDir string `yaml:"work_dir"`
 	// LiveURL 是官网正式入口，用于上线后核对页面摘要。
 	LiveURL string `yaml:"live_url"`
+}
+
+// SkillUpdateConfig 是飞书聊天更新共享技能库的权限配置。
+//
+// @remarks 空清单表示全部拒绝（fail closed）；仅平台事件里的稳定群/发送者 ID 生效。
+type SkillUpdateConfig struct {
+	// UpdateChats 是允许发起技能更新的群/会话 ID 白名单。
+	UpdateChats []string `yaml:"update_chats"`
+	// UpdateUsers 是允许发起技能更新的发送者 open_id 白名单。
+	UpdateUsers []string `yaml:"update_users"`
 }
 
 // HAConfig 是单活入口选主配置。
@@ -385,6 +396,8 @@ func applyEnv(cfg *Config) {
 	setStr(&cfg.Website.GitTokenEnv, "AGENTHUB_WEBSITE_GIT_TOKEN_ENV")
 	setStr(&cfg.Website.WorkDir, "AGENTHUB_WEBSITE_WORK_DIR")
 	setStr(&cfg.Website.LiveURL, "AGENTHUB_WEBSITE_LIVE_URL")
+	setList(&cfg.Skills.UpdateChats, "AGENTHUB_SKILL_UPDATE_CHATS")
+	setList(&cfg.Skills.UpdateUsers, "AGENTHUB_SKILL_UPDATE_USERS")
 	setInt(&cfg.Pi.TimeoutSeconds, "PI_TIMEOUT_SECONDS")
 	setStr(&cfg.Dingtalk.ClientID, "DINGTALK_CLIENT_ID")
 	setStr(&cfg.Dingtalk.ClientSecret, "DINGTALK_CLIENT_SECRET")

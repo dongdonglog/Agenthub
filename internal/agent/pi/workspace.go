@@ -115,7 +115,8 @@ func buildAgentsMD(conv string, generation int, attachments []linkedAttachment, 
 	b.WriteString("- 附件位于 `attachments/`，只读；\n")
 	b.WriteString("- 需要交付给用户的文件写入 `submit/`（本次运行的产物目录），文件名直接可读；\n")
 	b.WriteString("- 附件元数据里的 message_id / index / sha256 用于受控动作参数，必须原样传递；\n")
-	b.WriteString("- 不要使用历史运行产生的 outbox 绝对路径。\n")
+	b.WriteString("- 不要使用历史运行产生的 outbox 绝对路径；\n")
+	b.WriteString("- 要持久化技能修改必须调用 skill_save 写入共享技能库；工作区 `.agenthub-agent/skills` 是每轮复制的临时副本，直接修改不会保存，也不能据此声称技能已更新。\n")
 	if len(senders) > 0 {
 		b.WriteString("\n## 本批发送者\n\n")
 		for _, name := range senders {

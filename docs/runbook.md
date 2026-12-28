@@ -199,6 +199,8 @@ curl -s https://open.feishu.cn/open-apis/bot/v3/info -H "Authorization: Bearer $
 | `AGENTHUB_WEBSITE_GIT_TOKEN_ENV` | `AGENTHUB_WEBSITE_GIT_TOKEN` | 存放 GitLab 令牌的环境变量名 |
 | `AGENTHUB_WEBSITE_WORK_DIR` | `<data>/website-release` | 官网发布隔离工作目录 |
 | `AGENTHUB_WEBSITE_LIVE_URL` | 空 | 官网正式入口，用于发布后核对页面摘要；为空时核对不通过 |
+| `AGENTHUB_SKILL_UPDATE_CHATS` | 空 | 允许通过飞书聊天更新共享技能库的群/会话 ID；空表示拒绝全部 |
+| `AGENTHUB_SKILL_UPDATE_USERS` | 空 | 允许通过飞书聊天更新共享技能库的发送者 open_id；空表示拒绝全部 |
 | `AGENTHUB_OPS_MCP_BIN` | 同目录 | agenthub-ops-mcp 路径 |
 | `AGENTHUB_PI_PACKAGE` | 同目录/当前目录 | pi-package 资源目录 |
 | `DINGTALK_GROUP_OPEN` | `false` | 钉钉群内免用户白名单；仍受群白名单限制 |
