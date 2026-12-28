@@ -674,7 +674,7 @@ func run() int {
 			if journal == nil {
 				return nil, nil
 			}
-			return journal.ListGenerationMessages(ctx, conv, generation, 200)
+			return journal.ListGenerationMessages(ctx, conv, generation, 1000)
 		},
 		AuditRecord: func(actor, action, target, detail string) {
 			if journal == nil {

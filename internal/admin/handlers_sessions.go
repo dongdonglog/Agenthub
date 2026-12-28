@@ -120,8 +120,20 @@ func (s *Server) handleSessions(rw http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSession(rw http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var messages []*core.Message
-	for _, m := range s.engine.Messages(id) {
-		messages = append(messages, m)
+	// 数据库保留完整消息；内存按会话裁剪到 100 条，详情页不能只看内存副本。
+	currentGeneration := s.engine.Generation(id)
+	if s.opts.HistoryMessages != nil {
+		if dbMessages, err := s.opts.HistoryMessages(r.Context(), id, currentGeneration); err == nil && len(dbMessages) > 0 {
+			for i := range dbMessages {
+				m := dbMessages[i]
+				messages = append(messages, &m)
+			}
+		}
+	}
+	if len(messages) == 0 {
+		for _, m := range s.engine.Messages(id) {
+			messages = append(messages, m)
+		}
 	}
 	if len(messages) == 0 {
 		writeError(rw, http.StatusNotFound, "会话不存在或已过期（当前为内存存储）")
