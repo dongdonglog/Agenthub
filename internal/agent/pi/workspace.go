@@ -117,6 +117,8 @@ func buildAgentsMD(conv string, generation int, attachments []linkedAttachment, 
 	b.WriteString("- 附件元数据里的 message_id / index / sha256 用于受控动作参数，必须原样传递；\n")
 	b.WriteString("- 不要使用历史运行产生的 outbox 绝对路径；\n")
 	b.WriteString("- 要持久化技能修改必须调用 skill_save 写入共享技能库；工作区 `.agenthub-agent/skills` 是每轮复制的临时副本，直接修改不会保存，也不能据此声称技能已更新。\n")
+	b.WriteString("- 飞书 lark-cli 操作默认使用机器人身份 `--as bot`（本部署未登录用户身份；共享 Base/文档已对机器人授权），不要为了读写表格发起用户 OAuth 授权或反复让用户重新授权；\n")
+	b.WriteString("- 若确需用户身份，按 lark-shared 两步流程：先 `--no-wait --json` 保存 device_code 并把授权链接发给用户；用户确认后下一轮必须用已保存的 device_code 执行 `lark-cli auth login --device-code <code>` 完成授权，不能重新发起新的授权链接；\n")
 	if len(senders) > 0 {
 		b.WriteString("\n## 本批发送者\n\n")
 		for _, name := range senders {
