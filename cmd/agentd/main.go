@@ -308,6 +308,13 @@ func run() int {
 	} else if merged > 0 {
 		logger.Info("已合并飞书技能", "count", merged)
 	}
+	// 内置技能也并入共享技能库：管理台与聊天里的 skill_save 才能读取/更新它们，
+	// 同时保留「只补缺失项」，不覆盖已有管理台版本。
+	if merged, err := agent.MergeSkills(filepath.Join(piPackageDir, "skills"), filepath.Join(piAgentDir, "skills")); err != nil {
+		logger.Warn("合并内置技能失败", "error", err)
+	} else if merged > 0 {
+		logger.Info("已合并内置技能", "count", merged)
+	}
 	extensions := []string{}
 	skillDirs := []string{}
 	promptDirs := []string{}
@@ -316,9 +323,6 @@ func run() int {
 			if _, err := os.Stat(filepath.Join(piPackageDir, "extensions", name)); err == nil {
 				extensions = append(extensions, filepath.Join(piPackageDir, "extensions", name))
 			}
-		}
-		if _, err := os.Stat(filepath.Join(piPackageDir, "skills")); err == nil {
-			skillDirs = append(skillDirs, filepath.Join(piPackageDir, "skills"))
 		}
 		if _, err := os.Stat(filepath.Join(piPackageDir, "prompts")); err == nil {
 			promptDirs = append(promptDirs, filepath.Join(piPackageDir, "prompts"))

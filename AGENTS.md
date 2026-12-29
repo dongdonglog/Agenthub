@@ -219,7 +219,7 @@ modelrouter  → modelcfg
 
 | 位置 | 谁写 | 谁读 | 说明 |
 |---|---|---|---|
-| `pi-package/skills/<name>/SKILL.md` | 随代码提交 | `cmd/agentd` 启动时以 `--skill <dir>` 直接传给 pi | 目前有 `sre-oncall`、`tech-support`。**改这两个文件即改生产行为** |
+| `pi-package/skills/<name>/SKILL.md` | 随代码提交 | 启动时以「只补缺失项」合并进 `<data>/pi/agent/skills`，之后由管理台与技能 MCP 维护 | 目前有 `sre-oncall`、`tech-support`；新卷首次启动从镜像种子，已有管理台修改不会被镜像覆盖 |
 | `<data>/pi/agent/skills` | 管理台（含 ZIP 导入） | pi 扫描该目录 | 部署方业务技能；`.disabled/`、`.archived/` 子目录表示停用/归档 |
 | `<data>/skills` | `agent.SeedSkills` 从种子目录复制 | 仅作为 `PrepareAgentDir` 的 `SkillsSrc` | 目标为空时才复制一次，不覆盖管理台改动 |
 
