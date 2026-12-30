@@ -139,3 +139,28 @@ func TestReviewTextPosts(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitSearchUsesNormalQueue(t *testing.T) {
+	eng := core.New(agent.Echo{}, nil, nil)
+	d := NewDispatcher(eng, Options{AllowedUsers: []string{"reader"}, Review: func(_ context.Context, m channel.Inbound) (string, string) { return "review-owner", "" }}, slog.Default())
+	p := &Payload{Header: Header{EventType: "im.message.receive_v1", TenantKey: "tt"}}
+	p.Event.Sender.SenderType = "user"
+	p.Event.Sender.SenderID.OpenID = "reader"
+	for _, m := range []Message{
+		{MessageID: "one", MessageType: "text", Content: `{"text":"/search k8s"}`},
+		{MessageID: "two", MessageType: "post", Content: `{"content":[[{"tag":"text","text":"联网搜索：容器"}]]}`},
+		{MessageID: "three", MessageType: "text", Content: `{"text":"解释 /search 命令"}`},
+		{MessageID: "four", MessageType: "text", ParentID: "parent", Content: `{"text":"/search quoted"}`},
+	} {
+		m.ChatType = "p2p"
+		m.ChatID = "chat"
+		p.Event.Message = m
+		if e := d.HandleEvent(context.Background(), p); e != nil {
+			t.Fatal(e)
+		}
+	}
+	msgs := eng.Messages("tt:chat:reader")
+	if len(msgs) != 3 || msgs[0].MsgType != channel.SearchType || msgs[1].MsgType != channel.SearchType || msgs[0].ReviewOwner != "" || msgs[2].MsgType != "text" {
+		t.Fatalf("bad search routing %+v", msgs)
+	}
+}

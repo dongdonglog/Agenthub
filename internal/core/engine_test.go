@@ -879,3 +879,26 @@ func TestResetCleansOldGeneration(t *testing.T) {
 		t.Fatal("未调用清理回调")
 	}
 }
+
+func TestSearchBoundariesPreserveBatchOrder(t *testing.T) {
+	ch := &captureChannel{}
+	e := newEngine(t, ch, agent.Echo{})
+	ctx := context.Background()
+	for i, text := range []string{"A", "B", "/search api", "/search docs", "private"} {
+		m := inbound(fmt.Sprint(i), text)
+		if i == 2 || i == 3 {
+			m.MsgType = channel.SearchType
+		}
+		if ok, err := e.Submit(ctx, m); !ok || err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, want := range []string{"A / B", "/search api", "/search docs", "private"} {
+		if err := e.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if ch.count() != i+1 || !strings.HasSuffix(ch.sent[i].Text, "："+want) {
+			t.Fatalf("bad batch %d: %+v", i, ch.sent)
+		}
+	}
+}

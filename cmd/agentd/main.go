@@ -40,6 +40,7 @@ import (
 	"github.com/moying/agenthub/internal/store"
 	"github.com/moying/agenthub/internal/support"
 	"github.com/moying/agenthub/internal/version"
+	"github.com/moying/agenthub/internal/websearch"
 )
 
 func main() {
@@ -89,6 +90,10 @@ func run() int {
 		return 2
 	}
 
+	// Search credentials belong to the HTTP client, never to pi, skills or MCP children.
+	for _, name := range []string{"AGENTHUB_SEARCH_API_KEY", "AGENTHUB_SEARCH_PROXY", "SEARXNG_OUTBOUND_PROXY"} {
+		_ = os.Unsetenv(name)
+	}
 	logger := obs.NewLogger(cfg.Log.Level, cfg.Log.Format, os.Stdout)
 	if cfg.Admin.Token == "" && cfg.Env == "production" {
 		logger.Warn("AGENTHUB_ADMIN_TOKEN 未设置：管理台无鉴权，请确保只在内网或网关后暴露")
@@ -351,7 +356,16 @@ func run() int {
 		executor = agent.Echo{}
 		logger.Warn("no model credentials; falling back to echo executor (demo mode)")
 	}
-	engine := core.New(executor, ch, logger)
+	var summarize websearch.Summarizer
+	if cfg.Search.Summarize && modelConfig.HasCredentials() {
+		summarize = runner.Distill
+	}
+	search, err := websearch.New(cfg.Search, summarize)
+	if err != nil {
+		logger.Error("联网搜索配置无效")
+		return 2
+	}
+	engine := core.New(search.Wrap(executor), ch, logger)
 	var reviews *learning.Service
 	engine.SetGenerationCleaner(func(conv string, generation int) {
 		if err := runner.Cleanup(conv, generation); err != nil {
@@ -657,6 +671,7 @@ func run() int {
 	}
 	adminSrv := admin.New(cfg, engine, adminStore, admin.Options{
 		Learning:      reviews,
+		Search:        search,
 		Version:       version.Version,
 		FeishuStatus:  feishuStatus,
 		Agent:         executor,

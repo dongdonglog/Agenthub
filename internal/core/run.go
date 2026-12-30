@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/moying/agenthub/internal/agent"
+	"github.com/moying/agenthub/internal/channel"
 )
 
 // clearPending 释放本进程的「待执行」占位；只在占位仍属于 pending 时清除。
@@ -100,13 +101,25 @@ func (e *Engine) runBatch(ctx context.Context, conv string) error {
 	// 占用本进程的执行槽位，避免同一进程内并发进入同一会话。
 	e.active[conv] = "pending"
 	candidates := make([]string, 0, len(e.order[conv]))
-	for _, id := range e.order[conv] {
-		if m := e.messages[id]; m != nil && m.Status == "queued" {
-			candidates = append(candidates, id)
-		}
-	}
-	// 批次快照：清空队列并冻结输入（不变量 I2）。新消息进下一批。
+	// Freeze an ordinary batch or exactly one explicit search. Keep subsequent
+	// messages in FIFO order so adjacent private text can never enter a query.
+	queue := e.order[conv]
 	e.order[conv] = nil
+	for i, id := range queue {
+		m := e.messages[id]
+		if m == nil || m.Status != "queued" {
+			continue
+		}
+		if m.MsgType == channel.SearchType {
+			if len(candidates) == 0 {
+				candidates = append(candidates, id)
+				i++
+			}
+			e.order[conv] = queue[i:]
+			break
+		}
+		candidates = append(candidates, id)
+	}
 	e.mu.Unlock()
 
 	if len(candidates) == 0 {
@@ -275,7 +288,7 @@ func (e *Engine) runBatch(ctx context.Context, conv string) error {
 	}
 	for _, m := range batch {
 		input.Messages = append(input.Messages, agent.Message{
-			ID: m.ID, ExternalID: m.ExternalID, Text: m.Text, Attachments: m.Attachments,
+			WebSearch: m.MsgType == channel.SearchType, ID: m.ID, ExternalID: m.ExternalID, Text: m.Text, Attachments: m.Attachments,
 			Sender: m.SenderOpenID, SenderName: m.SenderName, SentByAdmin: m.SentByAdmin,
 		})
 	}

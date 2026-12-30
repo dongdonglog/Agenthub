@@ -275,3 +275,20 @@ func TestPrivateReviewNeverUsesAnotherHook(t *testing.T) {
 		t.Fatal("wrong webhook")
 	}
 }
+
+func TestSearchIsQueuedAfterMentionCheck(t *testing.T) {
+	c, eng := newTestChannel(t, true)
+	m := callback("group", "staff", "@助手 /search public")
+	m.Msgtype = "text"
+	m.IsInAtList = false
+	_, _ = c.onMessage(context.Background(), m)
+	if len(eng.Messages("dingtalk:group:staff")) != 0 {
+		t.Fatal("missing mention")
+	}
+	m.IsInAtList = true
+	_, _ = c.onMessage(context.Background(), m)
+	msgs := eng.Messages("dingtalk:group:staff")
+	if len(msgs) != 1 || msgs[0].MsgType != channel.SearchType || msgs[0].ReviewOwner != "" {
+		t.Fatal("search not isolated")
+	}
+}

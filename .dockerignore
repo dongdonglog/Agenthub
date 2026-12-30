@@ -5,3 +5,8 @@ bin
 coverage.out
 .env
 backups
+
+tmp/
+.env.*
+.credentials*
+web/node_modules/

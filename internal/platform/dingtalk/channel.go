@@ -132,7 +132,14 @@ func (c *Channel) onMessage(ctx context.Context, data *chatbot.BotCallbackDataMo
 
 	conv := "dingtalk:" + data.ConversationId + ":" + sender
 	var owner, reply string
-	if c.review != nil {
+	msgType := dingtalkMsgType(data.Msgtype)
+	_, search := channel.SearchQuery(text)
+	if msgType == channel.SearchType {
+		return nil, nil
+	}
+	if search && len(refs) == 0 && strings.TrimSpace(data.Text.Content) != "" && (data.Msgtype == "text" || data.Msgtype == "") {
+		msgType = channel.SearchType
+	} else if c.review != nil {
 		privateKind := kind
 		if data.ConversationType != "1" || len(refs) > 0 {
 			privateKind = "group"
@@ -146,7 +153,7 @@ func (c *Channel) onMessage(ctx context.Context, data *chatbot.BotCallbackDataMo
 	}
 	c.engine.SetIdentity(conv, data.ConversationTitle, data.SenderNick)
 
-	if text != "" && c.handleCommand(ctx, conv, data.ConversationId, text) {
+	if msgType != channel.SearchType && text != "" && c.handleCommand(ctx, conv, data.ConversationId, text) {
 		return nil, nil
 	}
 
@@ -164,7 +171,7 @@ func (c *Channel) onMessage(ctx context.Context, data *chatbot.BotCallbackDataMo
 		Sender:      channel.Sender{OpenID: sender, Name: data.SenderNick},
 		Chat:        channel.Chat{ID: data.ConversationId, Kind: kind, Name: data.ConversationTitle},
 		Text:        text,
-		MsgType:     dingtalkMsgType(data.Msgtype),
+		MsgType:     msgType,
 		MentionsBot: data.IsInAtList,
 		Attachments: attachments,
 	}); err != nil {

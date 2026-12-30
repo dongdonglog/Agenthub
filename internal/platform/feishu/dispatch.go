@@ -134,7 +134,14 @@ func (d *Dispatcher) HandleEvent(ctx context.Context, p *Payload) error {
 			"reason", reason, "chat", msg.Chat.ID, "sender", msg.Sender.OpenID, "kind", msg.Chat.Kind)
 		return nil
 	}
-	if d.opts.Review != nil {
+	_, search := channel.SearchQuery(msg.Text)
+	// The reserved internal type must only be assigned after the checks below.
+	if msg.MsgType == channel.SearchType {
+		return nil
+	}
+	if search && msg.ParentID == "" && len(msg.Attachments) == 0 && p.Event.Sender.SenderType == "user" && (msg.MsgType == "text" || reviewTextPost(p.Event.Message)) {
+		msg.MsgType = channel.SearchType
+	} else if d.opts.Review != nil {
 		if reviewTextPost(p.Event.Message) && p.Event.Sender.SenderType == "user" {
 			msg.MsgType = "text"
 		}
@@ -147,7 +154,7 @@ func (d *Dispatcher) HandleEvent(ctx context.Context, p *Payload) error {
 			return nil
 		}
 	}
-	if strings.HasPrefix(strings.TrimSpace(msg.Text), "/") {
+	if msg.MsgType != channel.SearchType && strings.HasPrefix(strings.TrimSpace(msg.Text), "/") {
 		d.handleCommand(ctx, msg)
 		return nil
 	}
@@ -199,7 +206,7 @@ func (d *Dispatcher) handleCommand(ctx context.Context, msg channel.Inbound) {
 	var reply string
 	switch cmd {
 	case "/help":
-		reply = "可用命令：\n/status 当前状态\n/model 当前模型\n/stop 停止当前处理\n/clear 取消排队消息\n/reset 停止并清空\n/review 个人回顾（仅私聊）"
+		reply = "可用命令：\n/status 当前状态\n/model 当前模型\n/stop 停止当前处理\n/clear 取消排队消息\n/reset 停止并清空\n/review 个人回顾（仅私聊）\n/search 公开关键词 联网搜索（请勿发送内部信息）"
 	case "/model":
 		reply = fmt.Sprintf("当前模型：%s\n网关：%s", d.opts.ModelName, d.opts.ModelBaseURL)
 	case "/status":

@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/moying/agenthub/internal/config"
@@ -240,5 +241,34 @@ func TestFirstByteTimeoutDefaultsAndValidation(t *testing.T) {
 	cfg.Agent.FirstByteTimeoutSeconds = -1
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("负数应被拒绝")
+	}
+}
+
+func TestSearchSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("search:\n  provider: searxng\n  endpoint: http://searxng:8080/search\n  limit: 2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTHUB_SEARCH_PROXY", "socks5://proxy.example:1080")
+	t.Setenv("AGENTHUB_SEARCH_LIMIT", "3")
+	c, e := config.Load(path)
+	if e != nil || c.Search.Limit != 3 || !c.Search.Summarize || c.Search.TimeoutSeconds != 12 {
+		t.Fatal(e)
+	}
+	for _, proxy := range []string{"//host", "file:///test", "http://a:0", "https://proxy:8080/path", "socks5://a:99999", "http://host:abc"} {
+		c.Search.Proxy = proxy
+		if e := c.Validate(); e == nil {
+			t.Error("bad proxy accepted")
+		}
+	}
+	c.Search.Proxy = ""
+	c.Search.Endpoint = "https://user:secret@example.org"
+	if e := c.Validate(); e == nil || strings.Contains(e.Error(), "secret") {
+		t.Fatal("unsafe endpoint")
+	}
+	c.Search.Provider = "brave"
+	c.Search.APIKey = ""
+	if c.Validate() == nil {
+		t.Fatal("missing API key")
 	}
 }

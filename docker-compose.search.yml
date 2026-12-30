@@ -1,0 +1,25 @@
+# docker compose -f docker-compose.yml -f docker-compose.search.yml up -d
+services:
+  searxng:
+    image: searxng/searxng@sha256:98cd9865379b7e9140baffe5f2f6682a707ace5360c1f8dc4b47ae94f3790fa8
+    restart: unless-stopped
+    entrypoint: ["python3", "/bootstrap/start.py"]
+    environment:
+      # Keep the app-to-provider hop inside Compose. Both proxy names target the outbound hop here.
+      SEARXNG_OUTBOUND_PROXY: ${SEARXNG_OUTBOUND_PROXY:-${AGENTHUB_SEARCH_PROXY:-}}
+    tmpfs:
+      - /etc/searxng
+    volumes:
+      - ./deploy/searxng:/bootstrap:ro
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+  app:
+    environment:
+      AGENTHUB_SEARCH_PROXY: ""
+      SEARXNG_OUTBOUND_PROXY: ""
+      AGENTHUB_SEARCH_PROVIDER: searxng
+      AGENTHUB_SEARCH_ENDPOINT: http://searxng:8080/search
+    depends_on:
+      searxng:
+        condition: service_started

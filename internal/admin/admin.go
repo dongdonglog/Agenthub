@@ -22,6 +22,7 @@ import (
 	"github.com/moying/agenthub/internal/modelrouter"
 	"github.com/moying/agenthub/internal/scheduler"
 	"github.com/moying/agenthub/internal/store"
+	"github.com/moying/agenthub/internal/websearch"
 )
 
 //go:embed static
@@ -39,6 +40,7 @@ var staticSub = func() fs.FS {
 
 type Options struct {
 	Learning *learning.Service
+	Search   *websearch.Service
 	// Version 是构建版本。
 	Version string
 	// FeishuStatus 返回通道连接状态：connected / reconnecting / connecting。

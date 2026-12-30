@@ -7,7 +7,7 @@
 
 ## 1. 项目定位
 
-飞书 / 钉钉里的 AI SRE 数字同事：
+飞书 / 钉钉里的技术团队 AI 助手。后台首页是本人私聊回顾，知识体系跨周积累。互联网搜索需管理员配置，由用户显式触发。团队运维链路如下。
 
 ```text
 告警 → 案件 → 证据 → 诊断 → 处置报告 → 审批动作 → 群
@@ -99,6 +99,7 @@ CI（`.github/workflows/ci.yml`）另外跑 `go test -race ./...` 与 `CGO_ENABL
 | `support` | 工单 webhook → 案件 → 技术支持员工运行，带知识库检索 | `http.go`、`support.go` |
 | `knowledge` | 导入 Markdown 知识库（`<team>/` 子目录做团队隔离） | `ingest.go` |
 | `action` | 审批后受控动作：只支持 allowlist namespace 内的 K8s scale/restart | `action.go` |
+| `websearch` | 显式联网搜索、代理、来源校验与无工具摘要 | `search.go`、`summary.go` |
 | `learning` | 本人私聊提炼、授权、对照、跨周归纳与每周私聊提醒 | `service.go`、`notes.go`、`worker.go` |
 | `scheduler` | 5 段 cron 定时任务，20s 轮询、`FOR UPDATE SKIP LOCKED` 抢占 | `scheduler.go` |
 | `ha` | PostgreSQL advisory lock 单活入口选主（多实例只有一个收长连接） | `leader.go` |
@@ -123,10 +124,11 @@ core         → agent, channel          （core 不 import store）
 store        → core                    （实现 core.Journal 等接口）
 platform/*   → core, (channel, agent)  （feishu 额外用 store.CaseStore）
 scheduler    → core, store
+websearch    → config, agent, channel   （只处理通道标记的搜索消息，admin 与 agentd 注入）
 learning     → store, channel         （私聊回顾，pi 提炼与投递由入口注入）
 aiops        → core, store, alerting
 support      → core, store, channel
-admin        → 几乎所有包（装配层，允许，含 learning）
+admin        → 几乎所有包（装配层，允许，含 learning 与 websearch）
 httpapi      → config, obs, store
 modelrouter  → modelcfg
 ```
@@ -175,7 +177,7 @@ modelrouter  → modelcfg
 | 编号 | 不变量 | 落点 |
 |---|---|---|
 | I1 | 同一会话最多一个非终态运行 | `runBatch` 的 `active[conv]` 守卫；`queued`→运行→终态 |
-| I2 | 批次输入创建后不可变 | `runBatch` 先快照再清空 `order[conv]`，新消息进下一批 |
+| I2 | 批次输入创建后不可变 | `runBatch` 冻结队首普通消息或单条搜索，新消息留给后续批次 |
 | I3 | 先落库、后确认 | Dispatcher 等 `Engine.Submit` 返回才 ACK 事件 |
 | I4 | 投影失败不回写业务状态 | 卡片/表情失败只降级并记日志 |
 | I5 | 投递幂等 | `delivery.IdempotencyKey` 唯一 + `claimed/calling/ambiguous` 状态机 + 租约令牌 |
@@ -293,6 +295,7 @@ data/
 | 文档 | 状态 |
 |---|---|
 | `README.md` | 对外定位与快速开始，大致可用 |
+| `docs/search.md` | 联网搜索、代理范围、数据边界与排障 |
 | `docs/work-and-learning.md` | 个人回顾与产品规划，后续版本为设计目标 |
 | `docs/runbook.md` | 配置表与排障，**较准** |
 | `docs/aiops.md` | AIOps 设计与接口，可用 |

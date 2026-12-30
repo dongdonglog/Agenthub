@@ -33,6 +33,7 @@ type Config struct {
 	Env     string        `yaml:"env"`
 	Channel ChannelMode   `yaml:"channel"`
 	HTTP    HTTPConfig    `yaml:"http"`
+	Search  SearchConfig  `yaml:"search"`
 	Admin   AdminConfig   `yaml:"admin"`
 	DB      DBConfig      `yaml:"db"`
 	Storage StorageConfig `yaml:"storage"`
@@ -299,6 +300,7 @@ func defaults() Config {
 		Env:     "development",
 		Channel: ChannelOff,
 		HTTP:    HTTPConfig{Addr: "127.0.0.1:8787"},
+		Search:  SearchConfig{Provider: "off", Limit: 5, TimeoutSeconds: 12, Summarize: true},
 		Admin:   AdminConfig{Addr: "127.0.0.1:8788"},
 		DB:      DBConfig{MaxConns: 10},
 		Storage: StorageConfig{
@@ -350,6 +352,13 @@ func applyEnv(cfg *Config) {
 	setStr(&cfg.Env, "AGENTHUB_ENV")
 	setStr((*string)(&cfg.Channel), "AGENTHUB_CHANNEL")
 	setStr(&cfg.HTTP.Addr, "AGENTHUB_HTTP_ADDR")
+	setStr(&cfg.Search.Provider, "AGENTHUB_SEARCH_PROVIDER")
+	setStr(&cfg.Search.Endpoint, "AGENTHUB_SEARCH_ENDPOINT")
+	setStr(&cfg.Search.APIKey, "AGENTHUB_SEARCH_API_KEY")
+	setStr(&cfg.Search.Proxy, "AGENTHUB_SEARCH_PROXY")
+	setInt(&cfg.Search.Limit, "AGENTHUB_SEARCH_LIMIT")
+	setInt(&cfg.Search.TimeoutSeconds, "AGENTHUB_SEARCH_TIMEOUT_SECONDS")
+	setBool(&cfg.Search.Summarize, "AGENTHUB_SEARCH_SUMMARIZE")
 	setStr(&cfg.Admin.Addr, "AGENTHUB_ADMIN_ADDR")
 	setStr(&cfg.Admin.Token, "AGENTHUB_ADMIN_TOKEN")
 	setStr(&cfg.Admin.OperatorToken, "AGENTHUB_ADMIN_OPERATOR_TOKEN")
@@ -451,6 +460,9 @@ func applyEnv(cfg *Config) {
 //
 // @throws 字段缺失或取值非法时返回错误，错误只包含字段名与原因。
 func (c *Config) Validate() error {
+	if err := c.Search.Validate(); err != nil {
+		return err
+	}
 	if c.HTTP.Addr == "" {
 		return errors.New("http.addr 不能为空")
 	}

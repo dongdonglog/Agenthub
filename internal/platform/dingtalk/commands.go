@@ -43,7 +43,7 @@ func (c *Channel) handleCommand(ctx context.Context, conv, chatID, text string) 
 		c.engine.Reset(conv)
 		reply("已停止并开启新会话代")
 	case "/help":
-		reply("命令：/status /model /stop /clear /reset /review /help")
+		reply("命令：/status /model /stop /clear /reset /review /help\n/search 公开关键词 联网搜索（请勿发送内部信息）")
 	default:
 		reply("未知命令，发送 /help 查看")
 	}
