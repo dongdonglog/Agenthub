@@ -80,15 +80,18 @@ SSH 密钥放在 `/data/home/.ssh`，不要把宿主机个人 `~/.ssh` 整体挂
 - 通过 `AGENTHUB_MCP_UPSTREAMS` 聚合上游 MCP server；
 - 工具名自动加前缀（如 `datadog__query_metrics`），避免冲突；
 - `read_only=false` 的上游默认跳过，只有 `AGENTHUB_MCP_ALLOW_WRITE=true` 才装载；
-- 网关统一超时、错误隔离和 stderr 审计；单个上游启动失败不影响内置工具；
+- 单个上游启动失败不影响内置工具。已接入的上游返回 JSON-RPC 错误时，网关保留连接并返回本次错误。请先检查参数、权限和所选集群。
+- 单次请求超过 15 秒、管道断开或读写失败时，网关回收对应子进程。下一次调用该上游时重新握手和读取工具列表。失败的请求不会自动重发，其他上游沿用原连接。
 - `AGENTHUB_MCP_UPSTREAMS_FILE` 可从文件读取上游配置，避免凭据长期在环境变量；
-- `AGENTHUB_MCP_TOOL_ALLOW` / `DENY` 控制工具白/黑名单；
+- `AGENTHUB_MCP_TOOL_ALLOW` / `AGENTHUB_MCP_TOOL_DENY` 在工具发现和调用时都生效，重连后沿用相同策略。
 - `AGENTHUB_MCP_AUDIT_FILE` 写 JSONL 审计（工具、耗时、错误，不记录参数）。
 
 ```bash
 AGENTHUB_MCP_UPSTREAMS='[{"name":"demo","command":"npx","args":["-y","@demo/mcp"],"prefix":"demo","read_only":true}]' \
   /app/agenthub-ops-mcp
 ```
+
+排查持续不可用时，先按上游查审计里的第一条错误，再在同一条 stdio 连接中用已知有效的小查询验证恢复。可用 `go test -race ./cmd/agenthub-ops-mcp -count=3` 离线验证参数错误、超时、进程退出、重连失败与请求不重放。容器停止会中断整个 stdio 连接，容器恢复后需要客户端重新连接网关。
 
 ## 推荐 MCP
 

@@ -26,14 +26,15 @@ type upstreamSpec struct {
 }
 
 type upstream struct {
-	spec  upstreamSpec
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
-	out   *bufio.Reader
-	mu    sync.Mutex
-	next  int
-	tools []tool
-	dead  bool
+	spec upstreamSpec
+	// Serialize the full call, including reconnect and the handshake.
+	mu      sync.Mutex
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	out     *bufio.Reader
+	next    int
+	tools   []tool
+	timeout time.Duration
 }
 
 func (s *server) startUpstreams() {
@@ -73,8 +74,17 @@ func (s *server) startUpstreams() {
 }
 
 func startUpstream(spec upstreamSpec) (*upstream, error) {
+	u := &upstream{spec: spec, timeout: 15 * time.Second}
+	if err := u.connect(); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+func (u *upstream) connect() error {
+	spec := u.spec
 	if spec.Command == "" {
-		return nil, fmt.Errorf("command 为空")
+		return fmt.Errorf("command 为空")
 	}
 	cmd := exec.Command(spec.Command, spec.Args...)
 	env := os.Environ()
@@ -84,22 +94,24 @@ func startUpstream(spec upstreamSpec) (*upstream, error) {
 	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		_ = stdin.Close()
+		return err
 	}
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return err
 	}
-	u := &upstream{spec: spec, cmd: cmd, stdin: stdin, out: bufio.NewReaderSize(stdout, 1<<20), next: 1}
+	u.cmd, u.stdin, u.out = cmd, stdin, bufio.NewReaderSize(stdout, 1<<20)
+	u.next = 1
 	if err := u.initialize(); err != nil {
-		_ = cmd.Process.Kill()
-		return nil, err
+		u.disconnect()
+		return err
 	}
-	return u, nil
+	return nil
 }
 
 func (u *upstream) prefix() string {
@@ -134,6 +146,7 @@ func (u *upstream) initialize() error {
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return err
 	}
+	u.tools = make([]tool, 0, len(result.Tools))
 	for _, item := range result.Tools {
 		if item.Name == "" {
 			continue
@@ -144,34 +157,33 @@ func (u *upstream) initialize() error {
 }
 
 func (u *upstream) notify(method string, params any) error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
 	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
 	_, err := u.stdin.Write(append(raw, '\n'))
 	return err
 }
 
 func (u *upstream) request(method string, params any) (json.RawMessage, error) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.dead {
-		return nil, fmt.Errorf("upstream %s 不可用", u.spec.Name)
-	}
 	id := u.next
 	u.next++
-	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
-	if _, err := u.stdin.Write(append(raw, '\n')); err != nil {
-		u.dead = true
+	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	if err != nil {
 		return nil, err
 	}
 	type result struct {
-		raw json.RawMessage
-		err error
+		raw    json.RawMessage
+		rpcErr *rpcError
+		err    error
 	}
 	ch := make(chan result, 1)
+	// A timed-out goroutine may still be unwinding when the next call connects.
+	stdin, out := u.stdin, u.out
 	go func() {
+		if _, err := stdin.Write(append(raw, '\n')); err != nil {
+			ch <- result{err: err}
+			return
+		}
 		for {
-			line, err := u.out.ReadBytes('\n')
+			line, err := out.ReadBytes('\n')
 			if err != nil {
 				ch <- result{err: err}
 				return
@@ -184,28 +196,36 @@ func (u *upstream) request(method string, params any) (json.RawMessage, error) {
 			if json.Unmarshal(line, &resp) != nil || fmt.Sprint(resp.ID) != fmt.Sprint(id) {
 				continue
 			}
-			if resp.Error != nil {
-				ch <- result{err: fmt.Errorf("%s", resp.Error.Message)}
-				return
-			}
-			ch <- result{raw: resp.Result}
+			ch <- result{raw: resp.Result, rpcErr: resp.Error}
 			return
 		}
 	}()
 	select {
 	case got := <-ch:
 		if got.err != nil {
-			u.dead = true
+			u.disconnect()
+			return nil, fmt.Errorf("upstream %s 通信失败: %w", u.spec.Name, got.err)
 		}
-		return got.raw, got.err
-	case <-time.After(15 * time.Second):
-		u.dead = true
-		_ = u.cmd.Process.Kill()
+		// A valid JSON-RPC error rejects this request only. The connection is healthy.
+		if got.rpcErr != nil {
+			return nil, fmt.Errorf("%s", got.rpcErr.Message)
+		}
+		return got.raw, nil
+	case <-time.After(u.timeout):
+		u.disconnect()
 		return nil, fmt.Errorf("upstream %s 超时", u.spec.Name)
 	}
 }
 
 func (u *upstream) call(name string, arguments json.RawMessage) (any, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	// Never replay an in-flight request. Only a new call may open a new session.
+	if u.cmd == nil {
+		if err := u.connect(); err != nil {
+			return nil, fmt.Errorf("upstream %s 重连失败: %w", u.spec.Name, err)
+		}
+	}
 	child := strings.TrimPrefix(name, u.prefix()+"__")
 	var result any
 	raw, err := u.request("tools/call", map[string]any{"name": child, "arguments": json.RawMessage(arguments)})
@@ -219,7 +239,16 @@ func (u *upstream) call(name string, arguments json.RawMessage) (any, error) {
 }
 
 func (u *upstream) close() {
-	if u.cmd != nil && u.cmd.Process != nil {
-		_ = u.cmd.Process.Kill()
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.disconnect()
+}
+
+func (u *upstream) disconnect() {
+	if u.cmd == nil {
+		return
 	}
+	_ = u.cmd.Process.Kill()
+	_ = u.cmd.Wait()
+	u.cmd, u.stdin, u.out = nil, nil, nil
 }

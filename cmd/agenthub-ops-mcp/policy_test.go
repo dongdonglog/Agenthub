@@ -1,6 +1,21 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
+
+func TestCallHonorsToolPolicy(t *testing.T) {
+	u, calls := testUpstream(t)
+	s := &server{upstreams: []*upstream{u}, allow: splitSet("demo__other")}
+	got, err := s.call([]byte(`{"name":"demo__echo","arguments":{}}`))
+	if err != nil || got.(map[string]any)["isError"] != true {
+		t.Fatalf("expected policy rejection, got %v, %v", got, err)
+	}
+	if _, err := os.Stat(calls); !os.IsNotExist(err) {
+		t.Fatal("disallowed call reached upstream")
+	}
+}
 
 func TestToolPolicy(t *testing.T) {
 	s := &server{allow: map[string]bool{"prom_query": true}, deny: map[string]bool{}}

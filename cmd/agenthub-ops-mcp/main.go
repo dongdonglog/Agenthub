@@ -76,6 +76,9 @@ func main() {
 	}
 	s.loadPolicy()
 	s.startUpstreams()
+	for _, u := range s.upstreams {
+		defer u.close()
+	}
 	s.tools = s.filterTools(s.listTools())
 	log.SetOutput(os.Stderr)
 	log.Printf("ops-mcp ready: prometheus=%v loki=%v tools=%d", s.promURL != "", s.lokiURL != "", len(s.tools))
@@ -135,6 +138,9 @@ func (s *server) call(raw json.RawMessage) (any, error) {
 	}
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return nil, err
+	}
+	if !s.toolAllowed(params.Name) {
+		return map[string]any{"content": []any{map[string]string{"type": "text", "text": "工具未获授权"}}, "isError": true}, nil
 	}
 	args := map[string]any{}
 	if len(params.Arguments) > 0 {
