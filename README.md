@@ -165,6 +165,18 @@ React + TypeScript + Vite，构建产物嵌入 Go 二进制；浅色/深色切�
 
 ![处置报告](docs/images/admin-report.png)
 
+### 个人回顾（v0.6.4）
+
+私聊机器人发送 `/review on`。解决问题后，AI 从有用的文字问答中提炼适用条件、判断依据和下次检查步骤。相似问题可以对照原始问答，依据不足的经验留给本人核实。
+
+- `/review week` 在私聊里直接阅读最近更新的判断和验证方法。AI 把相同机制合并成一条判断，列出来源编号，再比较不同原因。
+- `/review show 编号` 查看最新判断和原始依据。
+- `/review library` 查阅跨周积累的主题和判断原则。新问答补充已有主题，保留判断依据和来源编号。
+- `/review bind` 获取一次性绑定码，在「系统 → 历史会话 → 个人回顾」绑定、收藏、纠正和导出。「系统 → 设置 → 个人回顾」可调整提醒或暂停。
+- 默认关闭。开启后每周五 17:00 按业务时区私聊发送，最多三个主题。没有新内容就跳过。发送 `/review off` 可关闭。
+
+需要 PostgreSQL、已验证的飞书或钉钉通道和已配置的模型。详见[启用、成本与访问范围](docs/runbook.md#46-个人回顾)。
+
 ## 扩展方式
 
 AgentHub 的分工是：
@@ -183,7 +195,7 @@ AgentHub 的分工是：
 
 ## 生产边界
 
-当前版本 **`v0.5.0`**，适合内网或受控环境的小团队试用；生产发布以 GitHub Releases 为准。
+当前开发版本 **`v0.6.4`**，适合内网或受控环境的小团队试用。生产发布以 GitHub Releases 为准。
 
 - 默认只读，写操作审批；K8s 动作仅支持 allowlist 内的 scale/restart；
 - 飞书/钉钉长连接由 PostgreSQL advisory lock 选主，单活入口；会话执行另有数据库租约，多实例不会重复跑同一会话；
@@ -206,6 +218,7 @@ AgentHub 的分工是：
 
 ## 文档
 
+- [中小企业产品规划（个人回顾、现有后台扩展与版本路线）](docs/work-and-learning.md)
 - [最佳实践](docs/best-practices.md)
 - [HTTP 接口（OpenAPI）](docs/openapi.yaml)
 - [AIOps / 数字员工](docs/aiops.md)
@@ -231,7 +244,7 @@ cd web && npm test
 
 ```bash
 AGENTHUB_TEST_DATABASE_URL='postgres://postgres:agenthub@127.0.0.1:55433/agenthub_test?sslmode=disable' \
-  go test -p 1 ./internal/core ./internal/store
+  go test -p 1 ./internal/core ./internal/store ./internal/learning ./internal/admin
 ```
 
 ## 贡献

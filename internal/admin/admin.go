@@ -17,6 +17,7 @@ import (
 	"github.com/moying/agenthub/internal/agent"
 	"github.com/moying/agenthub/internal/config"
 	"github.com/moying/agenthub/internal/core"
+	"github.com/moying/agenthub/internal/learning"
 	"github.com/moying/agenthub/internal/modelcfg"
 	"github.com/moying/agenthub/internal/modelrouter"
 	"github.com/moying/agenthub/internal/scheduler"
@@ -37,6 +38,7 @@ var staticSub = func() fs.FS {
 // Options 是管理面的运行期信息。
 
 type Options struct {
+	Learning *learning.Service
 	// Version 是构建版本。
 	Version string
 	// FeishuStatus 返回通道连接状态：connected / reconnecting / connecting。
@@ -204,6 +206,8 @@ func (s *Server) handleLogin(rw http.ResponseWriter, r *http.Request) {
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 	})
+	// 新的管理登录不能继承上一个人的私聊绑定。
+	http.SetCookie(rw, &http.Cookie{Name: reviewCookie, Path: reviewPath, MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	http.Redirect(rw, r, "/admin/", http.StatusSeeOther)
 }
 

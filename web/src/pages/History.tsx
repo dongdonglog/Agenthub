@@ -1,16 +1,27 @@
+import { Reviews, useConversationReviews } from "../components/Reviews";
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, qs, type Generation, type Paged } from "../api/client";
-import { Badge, Breadcrumbs, Card, Collapsible, PageHeader, Pagination, Skeleton, useAsync } from "../components/ui";
+import { Badge, Breadcrumbs, Button, Card, Collapsible, PageHeader, Pagination, Skeleton, useAsync } from "../components/ui";
 
 export function History() {
+  const [params, setParams] = useSearchParams();
+  const review = params.get("review") === "1";
+  function toggleReview() {
+    const next = new URLSearchParams(params);
+    if (review) next.delete("review");
+    else next.set("review", "1");
+    setParams(next, { replace: true });
+  }
   const [page, setPage] = useState(1);
   const size = 20;
   const { data, loading, error } = useAsync<Paged<Generation>>(() => api(`/history${qs({ page, size })}`), [page]);
 
   return (
     <div className="stack">
-      <PageHeader title="历史会话" description="按会话代聚合；/reset 后的旧代仍在这里。" />
+      <PageHeader title="历史会话" description="按会话代聚合；/reset 后的旧代仍在这里。"
+        actions={<Button aria-expanded={review} onClick={toggleReview}>{review ? "收起回顾" : "个人回顾"}</Button>} />
+      {review && <Reviews />}
       <Card>
         {loading && !data ? <Skeleton height={200} /> : null}
         {error ? <div className="danger-text">{error}</div> : null}
@@ -48,9 +59,12 @@ type HistoryDetailData = Paged<Message> & { runs?: HistoryRun[] };
 export function HistoryDetail() {
   const { conversation = "", generation = "1" } = useParams();
   const conv = decodeURIComponent(conversation);
+  const [params] = useSearchParams();
+  const run = params.get("run") || "";
+  const reviewFor = useConversationReviews(conv);
   const { data, loading, error } = useAsync<HistoryDetailData>(
-    () => api(`/history/${encodeURIComponent(conv)}/${generation}`),
-    [conv, generation],
+    () => api(`/history/${encodeURIComponent(conv)}/${generation}${qs({ run })}`),
+    [conv, generation, run],
   );
 
   return (
@@ -63,12 +77,14 @@ export function HistoryDetail() {
         {data && data.items.length === 0 ? <div className="empty"><div className="empty-icon">📭</div><div>没有消息</div></div> : null}
         <div className="stack" style={{ gap: 10 }}>
           {data?.items.map((message) => (
-            <div key={message.ID} style={{ borderBottom: "1px solid var(--border)", paddingBottom: 10 }}>
+            <div key={message.ID} ref={el => { if (el && message.ID === "asst_" + run) el.scrollIntoView?.({ block: "center" }); }}
+              style={{ borderBottom: "1px solid var(--border)", paddingBottom: 10 }}>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <Badge kind={message.Role === "assistant" ? "brand" : ""}>{message.Role}</Badge>
                 <span className="muted small">{new Date(message.CreatedAt).toLocaleString()}</span>
               </div>
               <div style={{ marginTop: 6 }}><Collapsible text={message.Text} /></div>
+              {message.Role === "assistant" && reviewFor(message.ID)}
             </div>
           ))}
         </div>

@@ -8,12 +8,27 @@ import (
 	"github.com/moying/agenthub/internal/channel"
 )
 
+// SetPrivateResolver 在恢复投递前注册。私聊正文只在取得租约且重新检查身份后生成。
+func (e *Engine) SetPrivateResolver(f func(context.Context, string, string) (channel.Outbound, error)) {
+	e.resolvePrivate = f
+}
+
+// DispatchPersisted 使用持久化队列中已登记的目标与幂等键。
+func (e *Engine) DispatchPersisted(ctx context.Context, key string) {
+	if e.ch != nil && e.journal != nil {
+		e.send(ctx, &Delivery{IdempotencyKey: key})
+	}
+}
+
 // send 领取并发送一条投递。
 //
 // @remarks 领取与终态更新都校验租约令牌：同一投递只会有一个发送者进入通道调用。
 // 通道明确未接受（限流）才重试；网络/超时等结果不明进入 ambiguous，不自动重发。
 func (e *Engine) send(ctx context.Context, d *Delivery) {
 	if e.ch == nil {
+		if d.Kind == "private" {
+			return
+		}
 		e.mu.Lock()
 		d.State = "sent"
 		e.sent[d.IdempotencyKey] = true
@@ -42,7 +57,17 @@ func (e *Engine) send(ctx context.Context, d *Delivery) {
 	}
 
 	var receipt channel.Receipt
-	if d.Kind == "" || d.Kind == "text" {
+	if d.Kind == "private" {
+		var out channel.Outbound
+		if e.resolvePrivate != nil {
+			out, err = e.resolvePrivate(ctx, d.IdempotencyKey, d.ChatID)
+		}
+		if err != nil || out.ChatID != d.ChatID || out.ReplyTo != "" || out.PrivateOwner == "" || out.Text == "" {
+			err = channel.Definite(fmt.Errorf("个人回顾已取消或不可用"))
+		} else {
+			receipt, err = e.ch.SendText(ctx, out)
+		}
+	} else if d.Kind == "" || d.Kind == "text" {
 		receipt, err = e.ch.SendText(ctx, channel.Outbound{ChatID: d.ChatID, ReplyTo: d.ReplyTo, Text: d.Text})
 	} else if sender, ok := e.ch.(channel.ArtifactSender); ok {
 		if d.ArtifactPath == "" {

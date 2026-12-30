@@ -42,8 +42,12 @@ type Attachment struct {
 	SHA256 string
 }
 
+// PrivateHandler 仅用于平台已验证的入站事件。非空回复表示命令已消费。
+type PrivateHandler func(context.Context, Inbound) (owner, reply string)
+
 // Inbound 是通道转换后的标准入站消息。
 type Inbound struct {
+	ReviewOwner string `json:"-"`
 	Channel     string
 	Tenant      string
 	ExternalID  string
@@ -74,9 +78,10 @@ type Inbound struct {
 
 // Outbound 是一次文本发送请求。
 type Outbound struct {
-	ChatID  string
-	ReplyTo string
-	Text    string
+	PrivateOwner string `json:"-"`
+	ChatID       string
+	ReplyTo      string
+	Text         string
 }
 
 // Receipt 是发送结果。

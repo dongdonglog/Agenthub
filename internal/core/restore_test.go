@@ -56,6 +56,17 @@ func TestJournalPersistenceAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// 同一会话再产生一轮回复，不能和第一轮共用空的 external_id。
+	if ok, err := engine.Submit(ctx, channel.Inbound{
+		Channel: "feishu", Tenant: "t", ExternalID: "ext-第三条",
+		Chat: channel.Chat{ID: "chat-1", Kind: "group"}, Sender: channel.Sender{OpenID: "ou-1"},
+		Text: "第三条", MsgType: "text", SentAt: time.Now(),
+	}); err != nil || !ok {
+		t.Fatalf("提交第二轮失败 %v", err)
+	}
+	if err := engine.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
 	// 新引擎从库里恢复，应能看到历史消息与运行，且没有残留排队。
 	restored := core.New(agent.Echo{}, nil, nil)
 	restored.SetJournal(journal)
@@ -64,8 +75,10 @@ func TestJournalPersistenceAndRestore(t *testing.T) {
 	}
 	msgs := restored.Messages("t:chat-1:ou-1")
 	users := 0
+	answers := map[string]bool{}
 	for _, m := range msgs {
 		if m.Role == "assistant" {
+			answers[m.ID] = true
 			continue
 		}
 		users++
@@ -73,11 +86,17 @@ func TestJournalPersistenceAndRestore(t *testing.T) {
 			t.Fatalf("恢复状态 = %s, want done", m.Status)
 		}
 	}
-	if users != 2 {
-		t.Fatalf("恢复用户消息数 = %d, want 2", users)
+	if users != 3 {
+		t.Fatalf("恢复用户消息数 = %d, want 3", users)
 	}
-	if runs := restored.Runs(); len(runs) != 1 {
-		t.Fatalf("恢复运行数 = %d, want 1", len(runs))
+	runs := restored.Runs()
+	if len(runs) != 2 || len(answers) != 2 {
+		t.Fatalf("恢复运行 %d 条，回复 %d 条，需要各两条", len(runs), len(answers))
+	}
+	for _, run := range runs {
+		if !answers["asst_"+run.ID] {
+			t.Fatal("恢复后缺少对应轮次的原始回复")
+		}
 	}
 }
 

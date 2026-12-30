@@ -331,3 +331,22 @@ func TestRuntimeNormalizesResourcePaths(t *testing.T) {
 		t.Fatalf("paths = %+v %+v %+v", rt.cfg.Extensions, rt.cfg.Skills, rt.cfg.Prompts)
 	}
 }
+
+func TestDistillHasNoToolsOrConversation(t *testing.T) {
+	rt, sessions, workspaces := newTestRuntime(t, "must-not-inherit", 5*time.Second)
+	rt.cfg.Extensions = []string{"ops.ts"}
+	rt.cfg.Skills = []string{"ops"}
+	rt.cfg.Prompts = []string{"prompt"}
+	if err := os.WriteFile(filepath.Join(rt.cfg.AgentDir, "models.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := rt.Distill(context.Background(), "学习测试")
+	if err != nil || result != "这是 pi 的回答" {
+		t.Fatalf("distillation failed: %v", err)
+	}
+	for _, path := range []string{sessions, workspaces} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("wrote to a live session")
+		}
+	}
+}

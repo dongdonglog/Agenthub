@@ -47,7 +47,8 @@ type Config struct {
 
 // Runtime 用 pi RPC 执行一次运行。
 type Runtime struct {
-	cfg Config
+	plain bool
+	cfg   Config
 }
 
 // New 构造 pi 运行时。
@@ -379,8 +380,12 @@ func (r *Runtime) runProcess(ctx context.Context, ws, session, prompt string, in
 	if len(in.ToolAllow) > 0 {
 		tools = strings.Join(in.ToolAllow, ",")
 	}
-	args = append(args, "--mode", "rpc", "--session", session, "--tools", tools,
-		"--no-context-files", "--append-system-prompt", agentsMD)
+	args = append(args, "--mode", "rpc", "--session", session, "--no-context-files")
+	if r.plain {
+		args = append(args, "--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates")
+	} else {
+		args = append(args, "--tools", tools, "--append-system-prompt", agentsMD)
+	}
 	for _, extension := range r.cfg.Extensions {
 		args = append(args, "--extension", extension)
 	}
@@ -424,7 +429,11 @@ func (r *Runtime) runProcess(ctx context.Context, ws, session, prompt string, in
 	if in.ReadOnly {
 		env = append(env, "AGENTHUB_READONLY=1")
 	}
-	cmd.Env = mergeEnv(os.Environ(), env)
+	if r.plain {
+		cmd.Env = append(env, "HOME="+ws)
+	} else {
+		cmd.Env = mergeEnv(os.Environ(), env)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -457,12 +466,15 @@ func (r *Runtime) runProcess(ctx context.Context, ws, session, prompt string, in
 		_, err = stdin.Write(append(raw, '\n'))
 		return err
 	}
+	var stderrMu sync.Mutex
 	var stderrTail string
 	go func() {
 		sc := bufio.NewScanner(stderr)
 		for sc.Scan() {
 			line := sc.Text()
+			stderrMu.Lock()
 			stderrTail = truncate(line, 500)
+			stderrMu.Unlock()
 			r.cfg.Logger.Debug("pi stderr", "line", truncate(line, 300))
 		}
 	}()
@@ -525,6 +537,8 @@ func (r *Runtime) runProcess(ctx context.Context, ws, session, prompt string, in
 		case lm := <-lines:
 			if lm.err != nil {
 				if lm.err == io.EOF || lm.err == context.Canceled {
+					stderrMu.Lock()
+					defer stderrMu.Unlock()
 					if terminalErr == "" && len(final) == 0 && stderrTail != "" {
 						terminalErr = "进程提前退出：" + stderrTail
 					}

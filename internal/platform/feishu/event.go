@@ -226,6 +226,42 @@ type postElement struct {
 	Height   int    `json:"height"`
 }
 
+// 飞书粘贴带样式的文字也会生成 post。两个版本都只允许文字，防止
+// parsePost 忽略无法识别的节点后把混合消息误当成回顾命令。
+func reviewTextPost(m Message) bool {
+	if m.MessageType != "post" || m.ChatType != "p2p" || m.ParentID != "" || m.RootID != "" || len(m.Mentions) > 0 {
+		return false
+	}
+	var p struct {
+		postBody
+		V2 [][]postElement `json:"content_v2"`
+	}
+	if json.Unmarshal([]byte(m.Content), &p) != nil || len(p.Content) == 0 {
+		return false
+	}
+	var original string
+	for i, lines := range [][][]postElement{p.Content, p.V2} {
+		if i == 1 && lines == nil {
+			continue
+		}
+		var b strings.Builder
+		for _, line := range lines {
+			for _, e := range line {
+				if e.Tag != "text" || e.Href != "" || e.UserID != "" || e.FileKey != "" || e.ImageKey != "" {
+					return false
+				}
+				b.WriteString(e.Text)
+			}
+			b.WriteByte('\n')
+		}
+		if i == 1 && b.String() != original {
+			return false
+		}
+		original = b.String()
+	}
+	return strings.TrimSpace(original) != ""
+}
+
 // parsePost 把富文本消息拆成纯文本与附件。
 //
 // @remarks 图片拖进输入框发送时飞书会发 post 而不是 image，图片只出现在

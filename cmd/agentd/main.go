@@ -30,6 +30,7 @@ import (
 	"github.com/moying/agenthub/internal/ha"
 	"github.com/moying/agenthub/internal/httpapi"
 	"github.com/moying/agenthub/internal/knowledge"
+	"github.com/moying/agenthub/internal/learning"
 	"github.com/moying/agenthub/internal/modelcfg"
 	"github.com/moying/agenthub/internal/modelrouter"
 	"github.com/moying/agenthub/internal/obs"
@@ -351,6 +352,7 @@ func run() int {
 		logger.Warn("no model credentials; falling back to echo executor (demo mode)")
 	}
 	engine := core.New(executor, ch, logger)
+	var reviews *learning.Service
 	engine.SetGenerationCleaner(func(conv string, generation int) {
 		if err := runner.Cleanup(conv, generation); err != nil {
 			logger.Warn("cleanup generation failed", "conversation", conv, "generation", generation, "error", err)
@@ -388,7 +390,27 @@ func run() int {
 			logger.Error("migration failed", "error", err)
 			return 1
 		}
-		engine.SetJournal(store.NewJournal(db))
+		engine.SetJournal(journal)
+		reviewCfg := learning.Config{Channel: string(cfg.Channel), Timezone: cfg.BusinessTimezone, Dispatch: engine.DispatchPersisted}
+		if modelConfig.HasCredentials() {
+			reviewCfg.Distill = runner.Distill
+		}
+		switch cfg.Channel {
+		case config.ChannelDingtalk:
+			reviewCfg.Reachable = dt.PrivateReachable
+			reviewCfg.AppID, reviewCfg.Users, reviewCfg.Chats = cfg.Dingtalk.ClientID, cfg.Dingtalk.AllowedUsers, cfg.Dingtalk.AllowedChats
+		case config.ChannelFeishu:
+			if cfg.Feishu.Transport == "websocket" || cfg.Feishu.EncryptKey != "" || cfg.Feishu.VerificationToken != "" {
+				reviewCfg.AppID, reviewCfg.Users, reviewCfg.Chats = cfg.Feishu.AppID, cfg.Feishu.AllowedUsers, cfg.Feishu.AllowedChats
+			}
+		}
+		reviews = learning.New(db, reviewCfg)
+		if reviews != nil {
+			engine.SetPrivateResolver(reviews.Resolve)
+		}
+		if dt != nil {
+			dt.SetReview(reviews.Handle)
+		}
 		if err := engine.Restore(ctx); err != nil {
 			logger.Error("restore failed", "error", err)
 			return 1
@@ -561,7 +583,7 @@ func run() int {
 				err := leader.Run(ctx,
 					func(leaderCtx context.Context) {
 						setFeishuStatus(func() string { return "connecting" })
-						fn := startFeishu(leaderCtx, cfg, logger, stop, srv, engine, ch, attachmentsDir, journal, caseStore, modelLabel, modelBaseURL, actionExecutor)
+						fn := startFeishu(leaderCtx, cfg, logger, stop, srv, engine, ch, attachmentsDir, journal, caseStore, modelLabel, modelBaseURL, actionExecutor, reviews.Handle)
 						setFeishuStatus(fn)
 					},
 					func() { setFeishuStatus(func() string { return "standby" }) },
@@ -575,7 +597,7 @@ func run() int {
 			if cfg.HA.Enabled {
 				logger.Warn("ha enabled without database; starting feishu connector locally")
 			}
-			setFeishuStatus(startFeishu(ctx, cfg, logger, stop, srv, engine, ch, attachmentsDir, journal, caseStore, modelLabel, modelBaseURL, actionExecutor))
+			setFeishuStatus(startFeishu(ctx, cfg, logger, stop, srv, engine, ch, attachmentsDir, journal, caseStore, modelLabel, modelBaseURL, actionExecutor, reviews.Handle))
 		}
 	}
 	if dt != nil {
@@ -634,6 +656,7 @@ func run() int {
 		}
 	}
 	adminSrv := admin.New(cfg, engine, adminStore, admin.Options{
+		Learning:      reviews,
 		Version:       version.Version,
 		FeishuStatus:  feishuStatus,
 		Agent:         executor,
@@ -749,6 +772,9 @@ func run() int {
 			stop()
 		}
 	}()
+	if reviews != nil {
+		go reviews.Run(workCtx, logger)
+	}
 	go flushLoop(workCtx, engine, logger)
 	go deliveryRecoveryLoop(workCtx, engine, logger)
 	go staleRunRecoveryLoop(workCtx, engine, logger)
@@ -826,12 +852,13 @@ func migrationsDir() string {
 	return "migrations"
 }
 
-func startFeishu(ctx context.Context, cfg *config.Config, logger *slog.Logger, stop context.CancelFunc, health *httpapi.Server, engine *core.Engine, ch channel.Channel, attachmentsDir string, journal *store.Journal, cases *store.CaseStore, modelLabel, modelBaseURL string, executeAction func(context.Context, *store.Approval) (string, error)) func() string {
+func startFeishu(ctx context.Context, cfg *config.Config, logger *slog.Logger, stop context.CancelFunc, health *httpapi.Server, engine *core.Engine, ch channel.Channel, attachmentsDir string, journal *store.Journal, cases *store.CaseStore, modelLabel, modelBaseURL string, executeAction func(context.Context, *store.Approval) (string, error), review channel.PrivateHandler) func() string {
 	var client *feishu.Client
 	if fc, ok := ch.(*feishu.Channel); ok {
 		client = fc.Client()
 	}
 	dispatcher := feishu.NewDispatcher(engine, feishu.Options{
+		Review:           review,
 		BotOpenID:        cfg.Feishu.BotOpenID,
 		RequireMention:   cfg.Feishu.RequireMention,
 		AllowedUsers:     cfg.Feishu.AllowedUsers,

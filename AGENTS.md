@@ -48,7 +48,7 @@ COMPOSE_CHANNEL=off docker compose up -d
 
 ```bash
 AGENTHUB_TEST_DATABASE_URL='postgres://postgres:pass@127.0.0.1:5432/agenthub_test?sslmode=disable' \
-  go test -p 1 ./internal/core ./internal/store ./internal/aiops ./internal/support ./internal/ha ./internal/scheduler -count=1
+  go test -p 1 ./internal/core ./internal/store ./internal/aiops ./internal/support ./internal/ha ./internal/scheduler ./internal/learning ./internal/admin -count=1
 ```
 
 - 必须用**独立测试库**：用例会 `TRUNCATE`；指向 `postgres` 库会 `t.Skip`。
@@ -99,6 +99,7 @@ CI（`.github/workflows/ci.yml`）另外跑 `go test -race ./...` 与 `CGO_ENABL
 | `support` | 工单 webhook → 案件 → 技术支持员工运行，带知识库检索 | `http.go`、`support.go` |
 | `knowledge` | 导入 Markdown 知识库（`<team>/` 子目录做团队隔离） | `ingest.go` |
 | `action` | 审批后受控动作：只支持 allowlist namespace 内的 K8s scale/restart | `action.go` |
+| `learning` | 本人私聊提炼、授权、对照、跨周归纳与每周私聊提醒 | `service.go`、`notes.go`、`worker.go` |
 | `scheduler` | 5 段 cron 定时任务，20s 轮询、`FOR UPDATE SKIP LOCKED` 抢占 | `scheduler.go` |
 | `ha` | PostgreSQL advisory lock 单活入口选主（多实例只有一个收长连接） | `leader.go` |
 | `httpapi` | `/healthz`、`/metrics`、`/api/v1/alerts/{source}`、`/api/v1/tickets` | `server.go`、`health.go`、`serve.go` |
@@ -122,9 +123,10 @@ core         → agent, channel          （core 不 import store）
 store        → core                    （实现 core.Journal 等接口）
 platform/*   → core, (channel, agent)  （feishu 额外用 store.CaseStore）
 scheduler    → core, store
+learning     → store, channel         （私聊回顾，pi 提炼与投递由入口注入）
 aiops        → core, store, alerting
 support      → core, store, channel
-admin        → 几乎所有包（装配层，允许）
+admin        → 几乎所有包（装配层，允许，含 learning）
 httpapi      → config, obs, store
 modelrouter  → modelcfg
 ```
@@ -273,7 +275,10 @@ data/
 `run_trace`、`conversation_profile`、`scheduled_task`、`audit_log`、`reaction_projection`、
 `incident`、`alert_event`、`incident_event`、`employee`、`case_item`、`case_event`、
 `case_feedback`、`case_review`、`case_report`、`approval_request`、`knowledge_doc`、
-`schema_migrations`。
+`learning_user`、`learning_note`、`schema_migrations`。
+
+个人回顾默认关闭。归属由可信私聊事件确定，管理令牌不能指定回顾用户。
+`learning_source` 视图逐条校验批次，`private` 投递必须在拿到租约后重新生成正文。
 
 迁移规则：
 
@@ -288,6 +293,7 @@ data/
 | 文档 | 状态 |
 |---|---|
 | `README.md` | 对外定位与快速开始，大致可用 |
+| `docs/work-and-learning.md` | 个人回顾与产品规划，后续版本为设计目标 |
 | `docs/runbook.md` | 配置表与排障，**较准** |
 | `docs/aiops.md` | AIOps 设计与接口，可用 |
 | `docs/tools.md` | 镜像工具链与 MCP 网关，可用 |
@@ -315,7 +321,7 @@ data/
   - 模型网关用 httptest。
 - `internal/core/*_test.go` 是语义守门员：改 `engine.go`/`run.go`/`deliver.go` 前后都跑
   `go test ./internal/core -count=1`。
-- `web/` 目前只有 `ui.test.tsx` 两个用例；改 UI 时至少保证 `npm run build` 通过并手动点一遍。
+- `web/` 含 UI 组件与个人回顾测试；改 UI 时至少保证 `npm run build` 通过并手动点一遍。
 
 ---
 

@@ -247,3 +247,31 @@ func TestSendArtifactUploadsToWebhook(t *testing.T) {
 		t.Fatalf("receipt=%+v msgType=%s", receipt, msgType)
 	}
 }
+
+func TestPrivateReviewNeverUsesAnotherHook(t *testing.T) {
+	c, eng := newTestChannel(t, false)
+	c.SetReview(func(_ context.Context, m channel.Inbound) (string, string) {
+		if m.Chat.Kind != "p2p" || m.Tenant != "org" || m.Sender.OpenID != "staff" {
+			t.Fatal("missing trusted identity")
+		}
+		return "owner", "个人回顾"
+	})
+	data := callback("dm", "staff", "/review week")
+	data.SenderCorpId = "org"
+	data.ConversationType = "1"
+	data.Msgtype = "text"
+	ctx := context.Background()
+	if _, err := c.onMessage(ctx, data); err != nil {
+		t.Fatal(err)
+	}
+	if len(eng.Messages("dingtalk:dm:staff")) != 0 {
+		t.Fatal("command entered conversation")
+	}
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))
+	defer srv.Close()
+	c.rememberPrivateHook("dm", srv.URL, time.Now().Add(time.Hour).UnixMilli(), "", "other")
+	if _, err := c.SendText(ctx, channel.Outbound{ChatID: "dm", PrivateOwner: "owner", Text: "private"}); err == nil || called {
+		t.Fatal("wrong webhook")
+	}
+}

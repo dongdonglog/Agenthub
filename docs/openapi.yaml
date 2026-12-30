@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: AgentHub API
   summary: 飞书/钉钉里的 AI SRE 数字同事 — HTTP 接口
-  version: 0.5.0
+  version: 0.6.0
   description: |
     AgentHub 在一个 Go 二进制里对外暴露两个 HTTP 面，端口不同、信任边界也不同：
 
@@ -35,6 +35,8 @@ servers:
     description: 接入面（healthz / metrics / webhook）
 
 tags:
+  - name: learning
+    description: 仅本人可用的私聊回顾，绑定后需携带个人 Cookie，所有写请求均校验 CSRF 头。
   - name: overview
     description: 运行概览
   - name: sessions
@@ -67,6 +69,74 @@ security:
 
 paths:
   # ---------------------------------------------------------------- 概览
+  /admin/api/v1/learning:
+    get:
+      tags: [learning]
+      summary: 本人回顾与设置，未绑定时仅返回可用状态
+      parameters:
+        - { name: filter, in: query, schema: { type: string, enum: [week, library, favorites, conversation, settings, export] } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: conversation, in: query, schema: { type: string } }
+      responses:
+        "200": { description: 成功 }
+        "403": { description: 无权访问或绑定已过期 }
+  /admin/api/v1/learning/bind:
+    post:
+      tags: [learning]
+      summary: 用私聊一次性绑定码设置个人会话
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string } } }
+      responses:
+        "200": { description: 成功 }
+        "403": { description: 无权访问或绑定已过期 }
+  /admin/api/v1/learning/logout:
+    post:
+      tags: [learning]
+      summary: 解除当前个人绑定
+      responses:
+        "200": { description: 成功 }
+        "403": { description: 无权访问或绑定已过期 }
+  /admin/api/v1/learning/settings:
+    put:
+      tags: [learning]
+      summary: 修改本人提炼和每周提醒设置
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [enabled, paused, weekday, minute], properties: { enabled: {type: boolean}, paused: {type: boolean}, weekday: {type: integer}, minute: {type: integer} } }
+      responses:
+        "200": { description: 成功 }
+        "403": { description: 无权访问或绑定已过期 }
+  /admin/api/v1/learning/notes/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [learning]
+      summary: 按版本收藏、纠正或更新推荐状态
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [version], properties: { version: {type: integer}, favorite: {type: boolean}, practice: {type: string}, correction: {type: object} } }
+      responses:
+        "200": { description: 成功 }
+        "403": { description: 无权访问或绑定已过期 }
+    delete:
+      tags: [learning]
+      summary: 按版本删除本人的经验和修订记录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [version], properties: { version: {type: integer}, favorite: {type: boolean}, practice: {type: string}, correction: {type: object} } }
+      responses:
+        "200": { description: 成功 }
+        "403": { description: 无权访问或绑定已过期 }
+
   /admin/api/v1/overview:
     get:
       tags: [overview]
@@ -1575,6 +1645,7 @@ paths:
           in: path
           required: true
           schema: { type: string }
+        - { name: run, in: query, description: 返回包含对应助手回答的分页, schema: { type: string } }
         - name: generation
           in: path
           required: true

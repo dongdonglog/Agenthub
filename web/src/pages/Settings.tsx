@@ -1,3 +1,4 @@
+import { Reviews } from "../components/Reviews";
 import { useState } from "react";
 import { api } from "../api/client";
 import { Badge, Button, Card, Input, PageHeader, Select, Tabs, useAsync, useToast } from "../components/ui";
@@ -262,6 +263,7 @@ export function Settings() {
           </div>
         ) : <div className="muted">还没有请求记录</div>}
       </Card>
+      <Reviews settingsOnly />
     </div>
   );
 }

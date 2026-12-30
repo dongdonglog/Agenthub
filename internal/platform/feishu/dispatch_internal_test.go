@@ -82,3 +82,60 @@ func TestAdminQuoteInterventionRoutesToTarget(t *testing.T) {
 		t.Fatalf("admin conv = %+v", got)
 	}
 }
+
+func TestReviewCommandDoesNotEnterHistory(t *testing.T) {
+	eng := core.New(agent.Echo{}, nil, slog.Default())
+	seen := false
+	d := NewDispatcher(eng, Options{AllowedUsers: []string{"user"}, Review: func(_ context.Context, m channel.Inbound) (string, string) {
+		seen = true
+		if m.Chat.Kind != "p2p" || m.Tenant != "tenant" || m.Sender.OpenID != "user" {
+			t.Fatal("invalid private identity")
+		}
+		return "owner", "本人命令"
+	}}, slog.Default())
+	p := &Payload{Schema: "2.0", Header: Header{EventType: "im.message.receive_v1", TenantKey: "tenant"}}
+	p.Event.Sender.SenderType = "user"
+	p.Event.Message = Message{MessageID: "msg", ChatID: "chat", ChatType: "p2p", MessageType: "text", Content: `{"text":"/review bind"}`}
+	p.Event.Sender.SenderID.OpenID = "other"
+	if err := d.HandleEvent(context.Background(), p); err != nil || seen {
+		t.Fatal("allowlist bypass")
+	}
+	p.Event.Sender.SenderID.OpenID = "user"
+	if err := d.HandleEvent(context.Background(), p); err != nil || !seen || len(eng.Messages("tenant:chat:user")) > 0 {
+		t.Fatal("private command was queued")
+	}
+}
+
+func TestReviewTextPosts(t *testing.T) {
+	for _, tc := range []struct {
+		raw    string
+		accept bool
+	}{
+		{`{"content":[[{"tag":"text","text":"/review on","style":["bold"]}]],"content_v2":[[{"tag":"text","text":"/review on"}]]}`, true},
+		{`{"content":[[{"tag":"text","text":"1. "},{"tag":"text","text":"排队"}],[{"tag":"text","text":"2. "}]]}`, true},
+		{`{"content":[[{"tag":"text","text":"/review on"},{"tag":"img"}]]}`, false},
+		{`{"content":[[{"tag":"text","text":"/review on"}]],"content_v2":[[{"tag":"quote"}]]}`, false},
+		{`{"content":[[{"tag":"text","text":"x"},{"tag":"a"}]]}`, false},
+		{`{"content":[[{"tag":"text","text":"x"},{"tag":"at"}]]}`, false},
+	} {
+		seen := false
+		d := NewDispatcher(core.New(agent.Echo{}, nil, slog.Default()), Options{Review: func(_ context.Context, m channel.Inbound) (string, string) {
+			seen = true
+			if (m.MsgType == "text") != tc.accept {
+				t.Errorf("unexpected type %s for %s", m.MsgType, tc.raw)
+			}
+			return "", "handled"
+		}}, nil)
+		p := &Payload{Header: Header{EventType: "im.message.receive_v1", TenantKey: "t"}}
+		p.Event.Sender.SenderType = "user"
+		p.Event.Sender.SenderID.OpenID = "u"
+		p.Event.Message = Message{MessageID: "m", ChatID: "c", ChatType: "p2p", MessageType: "post", Content: tc.raw}
+		if err := d.HandleEvent(context.Background(), p); err != nil || !seen {
+			t.Fatal("missing dispatch")
+		}
+		p.Event.Message.ParentID = "quoted"
+		if reviewTextPost(p.Event.Message) {
+			t.Fatal("quote accepted")
+		}
+	}
+}

@@ -23,6 +23,7 @@ import (
 //
 // @remarks 长连接与 webhook 两种传输共用同一套策略，避免行为分叉。
 type Options struct {
+	Review channel.PrivateHandler
 	// BotOpenID 是机器人自身 open_id；为空时把任意 @ 视为 @机器人。
 	BotOpenID string
 	// RequireMention 为 true 时群聊必须 @机器人。
@@ -98,7 +99,7 @@ func (d *Dispatcher) HandleEvent(ctx context.Context, p *Payload) error {
 	if msg.ParentID != "" && d.opts.Client != nil {
 		quoteCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		if quoted, err := d.opts.Client.GetMessage(quoteCtx, msg.ParentID); err == nil {
-			if quoted.Text != "" {
+			if quoted.Text != "" && !strings.Contains(quoted.Text, "一次性绑定码") {
 				msg.Text = "（引用消息：" + quoted.Text + "）\n" + msg.Text
 			}
 			// 回复机器人的消息视为与 @机器人 等价，方便连续追问。
@@ -132,6 +133,19 @@ func (d *Dispatcher) HandleEvent(ctx context.Context, p *Payload) error {
 		d.log.Warn("feishu message ignored",
 			"reason", reason, "chat", msg.Chat.ID, "sender", msg.Sender.OpenID, "kind", msg.Chat.Kind)
 		return nil
+	}
+	if d.opts.Review != nil {
+		if reviewTextPost(p.Event.Message) && p.Event.Sender.SenderType == "user" {
+			msg.MsgType = "text"
+		}
+		var reply string
+		msg.ReviewOwner, reply = d.opts.Review(ctx, msg)
+		if reply != "" {
+			if d.opts.Client != nil {
+				_, _ = d.opts.Client.SendText(ctx, msg.Chat.ID, msg.ExternalID, reply)
+			}
+			return nil
+		}
 	}
 	if strings.HasPrefix(strings.TrimSpace(msg.Text), "/") {
 		d.handleCommand(ctx, msg)
@@ -185,7 +199,7 @@ func (d *Dispatcher) handleCommand(ctx context.Context, msg channel.Inbound) {
 	var reply string
 	switch cmd {
 	case "/help":
-		reply = "可用命令：\n/status 当前状态\n/model 当前模型\n/stop 停止当前处理\n/clear 取消排队消息\n/reset 停止并清空"
+		reply = "可用命令：\n/status 当前状态\n/model 当前模型\n/stop 停止当前处理\n/clear 取消排队消息\n/reset 停止并清空\n/review 个人回顾（仅私聊）"
 	case "/model":
 		reply = fmt.Sprintf("当前模型：%s\n网关：%s", d.opts.ModelName, d.opts.ModelBaseURL)
 	case "/status":

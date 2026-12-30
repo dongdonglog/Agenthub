@@ -15,6 +15,13 @@ type route struct {
 
 // apiRoutes 是管理面全部 JSON API，顺序与文档一致。
 var apiRoutes = []route{
+	{"GET /admin/api/v1/learning", (*Server).handleLearning},
+	{"POST /admin/api/v1/learning/bind", (*Server).handleLearning},
+	{"POST /admin/api/v1/learning/logout", (*Server).handleLearning},
+	{"PUT /admin/api/v1/learning/settings", (*Server).handleLearning},
+	{"PUT /admin/api/v1/learning/notes/{id}", (*Server).handleLearning},
+	{"DELETE /admin/api/v1/learning/notes/{id}", (*Server).handleLearning},
+
 	{"GET /admin/api/v1/overview", (*Server).handleOverview},
 
 	{"GET /admin/api/v1/sessions", (*Server).handleSessions},

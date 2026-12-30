@@ -1,3 +1,4 @@
+import { useConversationReviews } from "../components/Reviews";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
@@ -19,6 +20,7 @@ export function SessionDetail() {
   const [runPage, setRunPage] = useState(1);
   const { id = "" } = useParams();
   const conv = decodeURIComponent(id);
+  const reviewFor = useConversationReviews(conv);
   const { data, loading, error, reload } = useAsync<Detail>(() => api(`/sessions/${encodeURIComponent(conv)}`), [conv]);
   const [priority, setPriority] = useState("");
   const [selectedRun, setSelectedRun] = useState("");
@@ -117,6 +119,7 @@ export function SessionDetail() {
                 <span className="muted small">{new Date(message.CreatedAt).toLocaleString()}</span>
               </div>
               <div style={{ marginTop: 6 }}><Collapsible text={message.Text} /></div>
+              {message.Role === "assistant" && reviewFor(message.ID)}
             </div>
           ))}
           {data.messages.length === 0 ? <div className="muted">还没有消息</div> : null}

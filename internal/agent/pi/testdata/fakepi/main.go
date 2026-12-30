@@ -6,11 +6,29 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 )
 
 func main() {
 	mode := os.Getenv("FAKE_PI_MODE")
+	if slices.Contains(os.Args, "--no-tools") {
+		for _, flag := range []string{"--no-extensions", "--no-context-files", "--no-mcp", "--no-skills", "--no-prompt-templates"} {
+			if !slices.Contains(os.Args, flag) {
+				os.Exit(2)
+			}
+		}
+		for _, flag := range []string{"--tools", "--extension", "--skill", "--append-system-prompt", "--prompt-template"} {
+			if slices.Contains(os.Args, flag) {
+				os.Exit(2)
+			}
+		}
+		files, err := os.ReadDir(os.Getenv("PI_CODING_AGENT_DIR"))
+		if err != nil || len(files) != 1 || files[0].Name() != "models.json" || mode != "" || os.Getenv("AGENTHUB_READONLY") != "1" {
+			os.Exit(2)
+		}
+		mode = "completed"
+	}
 	sc := bufio.NewScanner(os.Stdin)
 	for sc.Scan() {
 		var req map[string]any

@@ -410,7 +410,7 @@ func (e *Engine) runBatch(ctx context.Context, conv string) error {
 		e.mu.Unlock()
 	}
 
-	e.appendAssistant(conv, run.ID, text)
+	e.appendAssistant(conv, run.ID, text, batch[0].Generation)
 	if e.metrics != nil {
 		e.metrics.Inc("agenthub_runs_total", map[string]string{"state": run.State})
 	}
@@ -537,14 +537,16 @@ func (e *Engine) history(conv string, batch []*Message) []agent.Message {
 
 // appendAssistant 记录助手回复，供下一轮作为上下文。
 
-func (e *Engine) appendAssistant(conv, runID, text string) {
+func (e *Engine) appendAssistant(conv, runID, text string, generation int) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
 	msg := &Message{
-		ID:             "asst_" + runID,
+		ID: "asst_" + runID,
+		// 同一会话按 external_id 去重。助手回复也需要稳定、按轮次唯一的本地标识。
+		ExternalID:     "asst_" + runID,
 		Role:           "assistant",
-		Generation:     e.Generation(conv),
+		Generation:     generation,
 		ConversationID: conv,
 		ChatID:         "",
 		Status:         "done",

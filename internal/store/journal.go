@@ -29,12 +29,14 @@ func NewJournal(db *DB) *Journal {
 // SaveMessage 写入消息；重复（同会话同外部 ID）返回 false。
 func (j *Journal) SaveMessage(ctx context.Context, m *core.Message) (bool, error) {
 	tag, err := j.pool.Exec(ctx, `
-		INSERT INTO message_state (id, role, generation, trace_id, conversation_id, chat_id, external_id, sender, sender_name, text, msg_type, status, created_at, sent_by_admin, case_id, no_reply, read_only, tool_allow, chat_kind)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+		INSERT INTO message_state (id, role, generation, trace_id, conversation_id, chat_id, external_id, sender, sender_name, text, msg_type, status, created_at, sent_by_admin, case_id, no_reply, read_only, tool_allow, chat_kind, review_owner)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
+        CASE WHEN $20::text = '' THEN '' ELSE COALESCE((SELECT owner FROM learning_user
+          WHERE owner=$20 AND enabled AND chat_id=$6 AND sender=$8 AND since<=$13),'') END)
 		ON CONFLICT (conversation_id, external_id) DO NOTHING`,
 		m.ID, defaultRole(m.Role), defaultGeneration(m.Generation), m.TraceID, m.ConversationID, m.ChatID, m.ExternalID, m.SenderOpenID,
 		m.SenderName, m.Text, m.MsgType, m.Status, m.CreatedAt, m.SentByAdmin,
-		m.CaseID, m.NoReply, m.ReadOnly, mustJSON(m.ToolAllow), m.ChatKind)
+		m.CaseID, m.NoReply, m.ReadOnly, mustJSON(m.ToolAllow), m.ChatKind, m.ReviewOwner)
 	if err != nil {
 		return false, err
 	}
@@ -675,6 +677,11 @@ func (j *Journal) PurgeBefore(ctx context.Context, cutoff time.Time) (int64, err
 		`DELETE FROM case_feedback WHERE case_id IN (SELECT id FROM case_item WHERE status IN ('resolved','closed') AND updated_at < $1)`,
 		`DELETE FROM approval_request WHERE case_id IN (SELECT id FROM case_item WHERE status IN ('resolved','closed') AND updated_at < $1)`,
 		`DELETE FROM case_item WHERE status IN ('resolved','closed') AND updated_at < $1`,
+		`DELETE FROM learning_note n WHERE NOT EXISTS (
+            SELECT 1 FROM run_state r WHERE r.id=n.run_id AND r.ended_at >= $1
+            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(
+                CASE WHEN jsonb_typeof(r.input_ids)='array' THEN r.input_ids ELSE '[]'::jsonb END) i
+                LEFT JOIN message_state m ON m.id=i.value WHERE m.id IS NULL OR m.created_at<$1))`,
 		`DELETE FROM run_state WHERE ended_at IS NOT NULL AND ended_at < $1`,
 		`DELETE FROM message_state WHERE created_at < $1 AND status NOT IN ('queued','processing')`,
 	}

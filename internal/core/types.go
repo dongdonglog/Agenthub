@@ -10,7 +10,8 @@ import (
 
 // Message 是一条已受理的消息。
 type Message struct {
-	ID string
+	ReviewOwner string `json:"-"`
+	ID          string
 	// Role 是 user 或 assistant。
 	Role           string
 	Generation     int

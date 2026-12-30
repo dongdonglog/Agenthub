@@ -269,6 +269,14 @@ func (s *Server) handleHistoryDetail(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, size := pageParams(r, 20)
+	if run := r.URL.Query().Get("run"); run != "" {
+		for i, item := range items {
+			if item.ID == "asst_"+run {
+				page = i/size + 1
+				break
+			}
+		}
+	}
 	pageItems, total := slicePage(items, page, size)
 	messageIDs := make(map[string]bool, len(items))
 	for _, m := range items {

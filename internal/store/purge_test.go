@@ -23,7 +23,7 @@ func TestPurgeBeforeKeepsActiveRows(t *testing.T) {
 	if err := store.Migrate(ctx, db, "../../migrations"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Pool().Exec(ctx, `TRUNCATE message_state, run_state, delivery_state, run_trace`); err != nil {
+	if _, err := db.Pool().Exec(ctx, `TRUNCATE learning_note, learning_user, message_state, run_state, delivery_state, run_trace`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,7 +75,7 @@ func TestPurgeBeforeKeepsRunningRows(t *testing.T) {
 	if err := store.Migrate(ctx, db, "../../migrations"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Pool().Exec(ctx, `TRUNCATE message_state, run_state, delivery_state, run_trace`); err != nil {
+	if _, err := db.Pool().Exec(ctx, `TRUNCATE learning_note, learning_user, message_state, run_state, delivery_state, run_trace`); err != nil {
 		t.Fatal(err)
 	}
 

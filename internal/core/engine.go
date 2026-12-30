@@ -23,11 +23,12 @@ import (
 
 // Engine 负责把入站消息收敛成批次并驱动执行与投递。
 type Engine struct {
-	mu    sync.Mutex
-	agent agent.Agent
-	ch    channel.Channel
-	log   *slog.Logger
-	now   func() time.Time
+	resolvePrivate func(context.Context, string, string) (channel.Outbound, error)
+	mu             sync.Mutex
+	agent          agent.Agent
+	ch             channel.Channel
+	log            *slog.Logger
+	now            func() time.Time
 
 	messages    map[string]*Message
 	order       map[string][]string
@@ -510,6 +511,7 @@ func (e *Engine) Submit(ctx context.Context, in channel.Inbound) (bool, error) {
 		ExternalID:     in.ExternalID,
 		NoReply:        in.NoReply,
 		SentByAdmin:    in.AdminIntervention,
+		ReviewOwner:    in.ReviewOwner,
 		ReadOnly:       in.ReadOnly,
 		ToolAllow:      in.ToolAllow,
 		SenderOpenID:   in.Sender.OpenID,

@@ -38,6 +38,7 @@ type Config struct {
 
 // Channel 同时承担 Stream 连接与发送。
 type Channel struct {
+	review channel.PrivateHandler
 	cfg    Config
 	engine *core.Engine
 	log    *slog.Logger
@@ -52,6 +53,7 @@ type Channel struct {
 }
 
 type webhook struct {
+	owner    string
 	url      string
 	expireAt time.Time
 	userName string
@@ -91,6 +93,9 @@ func (c *Channel) Start(ctx context.Context) error {
 	return nil
 }
 
+// SetReview 在启动事件循环前注入私聊受理器。
+func (c *Channel) SetReview(h channel.PrivateHandler) { c.review = h }
+
 // onMessage 处理机器人回调。
 func (c *Channel) onMessage(ctx context.Context, data *chatbot.BotCallbackDataModel) ([]byte, error) {
 	if data == nil {
@@ -126,7 +131,19 @@ func (c *Channel) onMessage(ctx context.Context, data *chatbot.BotCallbackDataMo
 	}
 
 	conv := "dingtalk:" + data.ConversationId + ":" + sender
-	c.rememberHook(data.ConversationId, data.SessionWebhook, data.SessionWebhookExpiredTime, data.SenderNick)
+	var owner, reply string
+	if c.review != nil {
+		privateKind := kind
+		if data.ConversationType != "1" || len(refs) > 0 {
+			privateKind = "group"
+		}
+		owner, reply = c.review(ctx, channel.Inbound{Channel: "dingtalk", Tenant: data.SenderCorpId, Chat: channel.Chat{ID: data.ConversationId, Kind: privateKind}, Sender: channel.Sender{OpenID: sender}, Text: text, MsgType: data.Msgtype})
+	}
+	c.rememberPrivateHook(data.ConversationId, data.SessionWebhook, data.SessionWebhookExpiredTime, data.SenderNick, owner)
+	if reply != "" {
+		_, _ = c.SendText(ctx, channel.Outbound{ChatID: data.ConversationId, Text: reply, PrivateOwner: owner})
+		return nil, nil
+	}
 	c.engine.SetIdentity(conv, data.ConversationTitle, data.SenderNick)
 
 	if text != "" && c.handleCommand(ctx, conv, data.ConversationId, text) {
@@ -140,6 +157,7 @@ func (c *Channel) onMessage(ctx context.Context, data *chatbot.BotCallbackDataMo
 
 	if _, err := c.engine.Submit(ctx, channel.Inbound{
 		Channel:     "dingtalk",
+		ReviewOwner: owner,
 		Tenant:      "dingtalk",
 		ExternalID:  data.MsgId,
 		SentAt:      time.UnixMilli(data.CreateAt),
@@ -206,12 +224,20 @@ func dingtalkMsgType(msgType string) string {
 	return msgType
 }
 
+// PrivateReachable 仅持有本人有效私聊 webhook 的实例能领取回顾。
+func (c *Channel) PrivateReachable(chat, owner string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	hook, ok := c.hooks[chat]
+	return ok && owner != "" && hook.owner == owner && time.Now().Before(hook.expireAt.Add(-30*time.Second))
+}
+
 // SendText 通过会话 webhook 回复。
 func (c *Channel) SendText(ctx context.Context, out channel.Outbound) (channel.Receipt, error) {
 	c.mu.Lock()
 	hook, ok := c.hooks[out.ChatID]
 	c.mu.Unlock()
-	if !ok {
+	if !ok || (out.PrivateOwner != "" && hook.owner != out.PrivateOwner) {
 		return channel.Receipt{}, channel.Definite(errors.New("没有可用的会话 webhook"))
 	}
 	if time.Now().After(hook.expireAt.Add(-30 * time.Second)) {
@@ -230,6 +256,9 @@ func (c *Channel) SendText(ctx context.Context, out channel.Outbound) (channel.R
 }
 
 func (c *Channel) rememberHook(convID, url string, expireAtMs int64, userName string) {
+	c.rememberPrivateHook(convID, url, expireAtMs, userName, "")
+}
+func (c *Channel) rememberPrivateHook(convID, url string, expireAtMs int64, userName, owner string) {
 	if url == "" {
 		return
 	}
@@ -238,7 +267,7 @@ func (c *Channel) rememberHook(convID, url string, expireAtMs int64, userName st
 		expire = time.Now().Add(time.Hour)
 	}
 	c.mu.Lock()
-	c.hooks[convID] = webhook{url: url, expireAt: expire, userName: userName}
+	c.hooks[convID] = webhook{owner: owner, url: url, expireAt: expire, userName: userName}
 	c.mu.Unlock()
 }
 
