@@ -152,7 +152,7 @@ func (s *Service) command(ctx context.Context, owner string, m channel.Inbound, 
 			return "", e
 		}
 		_, err = pool.Exec(ctx, `UPDATE learning_user SET bind_hash=$2,bind_until=now()+interval '5 minutes' WHERE owner=$1`, owner, hash(code))
-		return "在后台「系统 → 历史会话 → 个人回顾」输入下方一次性绑定码。5 分钟内有效，请勿转发。\n" + code, err
+		return "在后台首页「个人回顾」输入下方一次性绑定码。5 分钟内有效，请勿转发。\n" + code, err
 	case "logout":
 		_, err = pool.Exec(ctx, `UPDATE learning_user SET bind_hash=NULL,session_hash=NULL WHERE owner=$1`, owner)
 		return "已解除后台绑定。", err

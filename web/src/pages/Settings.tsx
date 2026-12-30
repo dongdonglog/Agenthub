@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { Reviews } from "../components/Reviews";
 import { useState } from "react";
 import { api } from "../api/client";
@@ -55,7 +56,7 @@ export function Settings() {
     <div className="stack">
       <PageHeader
         title="设置"
-        description="多供应商 + 多模型 + 有序线路；主候选失败时自动切换到备选。"
+        description={<>管理模型供应商、候选模型和主备线路。 <Link to="/search">查看搜索服务与代理配置 ↗</Link></>}
         actions={<Button className="primary" onClick={save} disabled={!dirty}>{dirty ? "保存配置" : "已保存"}</Button>}
       />
 

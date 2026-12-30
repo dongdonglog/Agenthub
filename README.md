@@ -1,8 +1,8 @@
 # AgentHub
 
-**飞书 / 钉钉里的 AI SRE 数字同事。**
+**面向技术团队的开源 AI 助手，支持飞书和钉钉。**
 
-AgentHub 把告警接成案件，让 [pi](https://github.com/earendil-works/pi) 在受控工作区里查指标、日志、trace 和 K8s，产出一份带证据的处置报告；写操作必须审批，结果送回群。
+AgentHub 将私聊中有价值的问答整理成可追溯的个人知识。需要公开资料时，可以主动发起联网搜索，按引用核对原文。团队值班仍可通过 [pi](https://github.com/earendil-works/pi) 查指标、日志、链路和 K8s，生成带证据的报告，变更经过人工审批。
 
 [![CI](https://github.com/dongdonglog/Agenthub/actions/workflows/ci.yml/badge.svg)](https://github.com/dongdonglog/Agenthub/actions/workflows/ci.yml)
 [![Release](https://github.com/dongdonglog/Agenthub/actions/workflows/release.yml/badge.svg)](https://github.com/dongdonglog/Agenthub/actions/workflows/release.yml)
@@ -10,17 +10,18 @@ AgentHub 把告警接成案件，让 [pi](https://github.com/earendil-works/pi) 
 [![Go](https://img.shields.io/badge/go-1.23-00ADD8?logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **English**: AgentHub is a self-hosted AI SRE teammate for Feishu and DingTalk.
-> It turns alerts into evidence-backed cases and incident reports, with
-> human-approved actions, one Go binary and PostgreSQL.
+> AgentHub is a self-hosted AI assistant for engineering teams on Feishu and DingTalk.
+> It connects private learning notes, opt-in web search and evidence-backed incident handling.
 
-![工作台](docs/images/admin-workbench.png)
+![个人回顾与判断依据](docs/images/admin-learning.png)
 
-> 截图来自开发版，实际界面以当前版本为准。
+> v0.7.0 开发版首页，使用虚构问答演示两类排队原因。
 
 ## 它解决什么
 
-告警本身不是问题，问题是值班人要在几个系统之间来回跳：
+同样是任务排队，可能卡在工作流的资源池，也可能卡在节点调度。AI 将多次问答中的不同条件和依据放在一起，帮助提问者判断下一次从哪里查起。每条判断都可以回到原始经验，后续问题可以补充同一主题。
+
+遇到需要团队处置的告警时，值班人员通常需要跨系统取证。
 
 - 去 Prometheus 查影响面；
 - 去 Loki 查错误；
@@ -44,6 +45,8 @@ AgentHub 把这些动作收进一个案件：
 
 | 能力 | 说明 |
 |---|---|
+| **个人回顾** | 本人自愿开启，按周查看、跨周归纳、对照来源、收藏和纠正 |
+| **[互联网搜索](docs/search.md)** | 自建 SearXNG 或 Brave API，支持独立代理、带出处的可选 AI 摘要 |
 | **告警接入** | Alertmanager、Grafana、通用 webhook、PagerDuty；统一事件模型、去重、恢复、按来源 token 与限流 |
 | **pi 诊断** | skills、prompts、extensions、subagent、compaction；Prometheus/Loki/Tempo/K8s 通过 MCP 查证据 |
 | **处置报告** | pi 通过 `submit_report` 提交结构化报告；Go 保存草稿，人补根因/验证后定稿、关闭、发飞书 |
@@ -89,7 +92,7 @@ AGENTHUB_ADMIN_TOKEN=一段随机串
 启动：
 
 ```bash
-docker compose up -d
+AGENTHUB_TAG=0.7.0-local docker compose up -d --build
 curl -s 127.0.0.1:8787/healthz
 ```
 
@@ -156,26 +159,34 @@ React + TypeScript + Vite，构建产物嵌入 Go 二进制；浅色/深色切�
 
 | 页面 | 内容 |
 |---|---|
-| 工作台 | 处理中案件、等待人工、firing 告警组、报告数量 |
+| 个人空间 | 首页为个人回顾，另有知识体系、我的收藏。通过本人私聊绑定后查看。 |
+| 查找资料 | 互联网搜索、历史会话 |
+| 团队运维 → 案件概览 | 原工作台统计、近期案件与等待人工列表 |
 | 案件 | 状态/类型/时间/关键词筛选；告警聚合、诊断、证据、审批、报告 |
-| 报告 | pi 自动草稿，人工定稿、下载、发飞书 |
+| 处置报告 | pi 自动草稿，人工定稿、下载、发飞书 |
 | 系统 | 运行概览、会话、Skill、MCP、定时任务、审计、设置 |
 
 ![案件详情](docs/images/admin-case.png)
 
 ![处置报告](docs/images/admin-report.png)
 
-### 个人回顾（v0.6.4）
+### 个人回顾
 
 私聊机器人发送 `/review on`。解决问题后，AI 从有用的文字问答中提炼适用条件、判断依据和下次检查步骤。相似问题可以对照原始问答，依据不足的经验留给本人核实。
 
 - `/review week` 在私聊里直接阅读最近更新的判断和验证方法。AI 把相同机制合并成一条判断，列出来源编号，再比较不同原因。
 - `/review show 编号` 查看最新判断和原始依据。
 - `/review library` 查阅跨周积累的主题和判断原则。新问答补充已有主题，保留判断依据和来源编号。
-- `/review bind` 获取一次性绑定码，在「系统 → 历史会话 → 个人回顾」绑定、收藏、纠正和导出。「系统 → 设置 → 个人回顾」可调整提醒或暂停。
+- `/review bind` 获取一次性绑定码，在后台首页「个人回顾」绑定、收藏、纠正和导出。「设置 → 个人回顾」可调整提醒或暂停。
 - 默认关闭。开启后每周五 17:00 按业务时区私聊发送，最多三个主题。没有新内容就跳过。发送 `/review off` 可关闭。
 
 需要 PostgreSQL、已验证的飞书或钉钉通道和已配置的模型。详见[启用、成本与访问范围](docs/runbook.md#46-个人回顾)。
+
+### 互联网搜索与代理
+
+默认关闭。按[接入说明](docs/search.md)选择随项目部署的 SearXNG、已有 SearXNG 或 Brave Search API。可以专门为搜索设置出网代理。后台「互联网搜索」提供配置示例与结果预览。
+
+在飞书或钉钉中发送 `/search Kubernetes Pod Pending` 或 `联网搜索：Kubernetes 调度事件`。只把本条命令的关键词交给搜索服务。启用 AI 摘要后，模型还会收到标题和摘录，引用编号指向原始链接。请勿搜索含有内部信息的内容。
 
 ## 扩展方式
 
@@ -195,7 +206,7 @@ AgentHub 的分工是：
 
 ## 生产边界
 
-当前开发版本 **`v0.6.4`**，适合内网或受控环境的小团队试用。生产发布以 GitHub Releases 为准。
+当前开发版本 **`v0.7.0`**，适合内网或受控环境的小团队试用。生产发布以 GitHub Releases 为准。
 
 - 默认只读，写操作审批；K8s 动作仅支持 allowlist 内的 scale/restart；
 - 飞书/钉钉长连接由 PostgreSQL advisory lock 选主，单活入口；会话执行另有数据库租约，多实例不会重复跑同一会话；

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, qs } from "../api/client";
 import { Badge, Button, Card, Field, Input, Select, Tabs, useAsync, useConfirm, useToast } from "./ui";
 
@@ -90,22 +90,33 @@ function Correction({ note, cancel, submit, busy }: {
   );
 }
 
-function StudyChapter({ chapter }: { chapter: Chapter }) {
+function StudyChapter({ chapter, notes, reload }: { chapter: Chapter; notes: Note[]; reload: () => void }) {
+  const [source, setSource] = useState<number>();
+  const selected = notes.find(n => n.id === source);
   return (
-    <section className="stack" style={{ ...stack, borderTop: "1px solid var(--border)", paddingTop: 14 }}>
-      <strong>{chapter.title}</strong>
-      {chapter.updated && <div className="muted small">
-        {chapter.branches.reduce((sum, b) => sum + b.sources.length, 0)} 条经验 · {new Date(chapter.updated).toLocaleDateString()} 更新
-
-      </div>}
-      <div>{chapter.principle}</div>
-      {chapter.branches.map(branch => (
-        <div key={branch.sources.join("-")} className="stack" style={{ ...stack, paddingLeft: 14, borderLeft: "2px solid var(--border)" }}>
-          <div><strong>{branch.signal}</strong> <span className="muted small">{branch.sources.map(id => "#" + id).join("、")}</span></div>
-          <div>{branch.reason}</div>
-          <div>{branch.check}</div>
-        </div>
-      ))}
+    <section className="knowledge-chapter">
+      <div className="muted small">
+        {chapter.branches.reduce((sum, b) => sum + b.sources.length, 0)} 条经验
+        {chapter.updated && <> · {new Date(chapter.updated).toLocaleDateString()} 更新</>}
+      </div>
+      <h2>{chapter.title}</h2>
+      <div className="principle">{chapter.principle}</div>
+      <div className="branch-list">
+        {chapter.branches.map(branch => (
+          <div key={branch.sources.join("-")} className="branch">
+            <strong>{branch.signal}</strong>
+            <p>{branch.reason}</p>
+            <div className="branch-check">{branch.check}</div>
+            <div className="sources">
+              <span>依据</span>
+              {branch.sources.map(id => notes.some(n => n.id === id)
+                ? <button key={id} aria-pressed={source === id} onClick={() => setSource(source === id ? undefined : id)}>#{id}</button>
+                : <Link key={id} to={"/knowledge?source=" + id}>#{id}</Link>)}
+            </div>
+          </div>
+        ))}
+      </div>
+      {selected && <ReviewItem key={selected.id + "-" + selected.version} note={selected} reload={reload} />}
     </section>
   );
 }
@@ -212,9 +223,12 @@ function Schedule({ initial, timezone, reload }: { initial: Preferences; timezon
   );
 }
 
-export function Reviews({ settingsOnly = false }: { settingsOnly?: boolean }) {
+export function Reviews({ settingsOnly = false, view }: { settingsOnly?: boolean; view?: "week" | "library" | "favorites" }) {
+  const [params, setParams] = useSearchParams();
+  const selectedID = view === "library" ? Number(params.get("source")) : 0;
+  const [query, setQuery] = useState("");
   const [code, setCode] = useState("");
-  const [filter, setFilter] = useState(settingsOnly ? "settings" : "week");
+  const [filter, setFilter] = useState<string>(settingsOnly ? "settings" : view || "week");
   const [offset, setOffset] = useState(0);
   const { data, error, loading, reload } = useReviews(filter, offset);
   const { change, busy } = useChange(reload);
@@ -233,20 +247,36 @@ export function Reviews({ settingsOnly = false }: { settingsOnly?: boolean }) {
   if (error) return <Card title="个人回顾"><span className="danger-text">{error}</span> <Button onClick={reload}>重试</Button></Card>;
   if (!data) return null;
   if (!data.available && settingsOnly) return null;
+  const topicFilter = query.trim().toLocaleLowerCase();
+  const chapters = data.page?.chapters?.filter(c => !topicFilter ||
+    [c.title, c.principle, ...c.branches.flatMap(b => [b.signal, b.reason, b.check])].some(t => t.toLocaleLowerCase().includes(topicFilter)));
+  const selected = data.page?.notes.find(n => n.id === selectedID);
+  const heading = view ? { week: "近期更新", library: "跨周主题", favorites: "已收藏的经验" }[view] : "个人回顾";
   return (
-    <Card title="个人回顾" actions={data.bound &&
+    <Card title={data.bound || !data.available ? heading : "绑定本人私聊"} actions={data.bound &&
       <div className="row" style={row}>
         <Button className="link" onClick={download}>导出全部</Button>
         <Button className="link" onClick={() => change("POST", "logout", {}, "已解除绑定")}>解除绑定</Button>
       </div>}>
-      {!data.available ? <div className="muted">需要接入 PostgreSQL 和可验证身份的飞书或钉钉私聊。</div> :
+      {!data.available ? <div className="stack">
+        <strong>接入私聊后，AI 可以把不同时间遇到的问题整理到同一个主题。</strong>
+        <div className="muted">个人回顾需要 PostgreSQL 和已验证的飞书或钉钉通道。接入后，私聊发送 <code>/review on</code> 开启提炼，再用 <code>/review bind</code> 绑定此浏览器。</div>
+      </div> :
         !data.bound || !data.settings ? (
-          <form className="form-grid" onSubmit={e => { e.preventDefault(); change("POST", "bind", { code }, "已绑定本人私聊"); setCode(""); }}>
-            <div>在{data.channel === "feishu" ? "飞书" : "钉钉"}私聊机器人发送 <code>/review bind</code>，将收到的一次性绑定码填到这里。</div>
+          <form className="bind-panel" onSubmit={e => { e.preventDefault(); change("POST", "bind", { code }, "已绑定本人私聊"); setCode(""); }}>
+            <div className="bind-instructions">
+              <strong>在{data.channel === "feishu" ? "飞书" : "钉钉"}中私聊 AgentHub</strong>
+              <p>发送下方命令，获取一次性绑定码。首次使用请在绑定后开启提炼，之后的私聊问答才会进入回顾。</p>
+              <button type="button" className="copy-command" onClick={async () => {
+                try { await navigator.clipboard.writeText("/review bind"); show("命令已复制"); }
+                catch { show("请手动复制 /review bind", true); }
+              }}><code>/review bind</code><span>复制命令</span></button>
+            </div>
+            <div className="bind-form">
             <Field label="绑定码" hint="5 分钟内有效。绑定后仅在当前浏览器显示本人的回顾，12 小时后过期。">
               <Input type="password" autoComplete="off" aria-label="绑定码" value={code} onChange={e => setCode(e.target.value)} />
             </Field>
-            <div><Button className="primary" disabled={busy || !code.trim()}>绑定本人私聊</Button></div>
+            <Button className="primary" disabled={busy || !code.trim()}>绑定本人私聊</Button></div>
           </form>
         ) : (
           <div className="stack">
@@ -255,7 +285,8 @@ export function Reviews({ settingsOnly = false }: { settingsOnly?: boolean }) {
             {!settingsOnly && data.page && (
               <>
                 <div className="row" style={{ ...row, justifyContent: "space-between" }}>
-                  <Tabs value={filter} onChange={value => { setOffset(0); setFilter(value); }} items={[{ value: "week", label: "按周回顾" }, { value: "library", label: "知识体系" }, { value: "favorites", label: "我的收藏" }]} />
+                  {!view && <Tabs value={filter} onChange={value => { setOffset(0); setFilter(value); }} items={[{ value: "week", label: "按周回顾" }, { value: "library", label: "知识体系" }, { value: "favorites", label: "我的收藏" }]} />}
+                  {view && <span className="muted small">仅本人可见</span>}
                   <Link className="btn link" to="/settings">提醒设置{data.settings.paused ? " · 已暂停" : ""}</Link>
                 </div>
                 {filter === "week" && <div className="row" style={row}>
@@ -265,7 +296,9 @@ export function Reviews({ settingsOnly = false }: { settingsOnly?: boolean }) {
                   <Button className="link" onClick={reload}>刷新</Button>
                 </div>}
                 {filter === "library" && <div className="row" style={row}>
-                  <span className="muted small">新问答会补充已有主题。每条判断旁的编号对应下方原始经验。</span>
+                  <Input style={{ maxWidth: 420 }} type="search" placeholder="搜索主题、判断依据和排查方法" aria-label="搜索知识体系"
+                    value={query} onChange={e => setQuery(e.target.value)} />
+                  <span className="muted small">{chapters?.length || 0} 个主题</span>
                   <Button className="link" onClick={reload}>刷新</Button>
                 </div>}
                 {filter === "week" && offset === 0 && !data.page.chapters?.length && (
@@ -273,9 +306,14 @@ export function Reviews({ settingsOnly = false }: { settingsOnly?: boolean }) {
                     ? "暂无近期更新。首次归纳需要至少两条可推荐的经验，已有主题可在知识体系中查看。"
                     : "个人回顾已关闭，可在提醒设置中开启。"}</div>
                 )}
-                {!!data.page.chapters?.length && <>
-                  <strong>{filter === "library" ? "跨周知识体系" : "近期更新"}</strong>
-                  {data.page.chapters.map(chapter => <StudyChapter key={JSON.stringify(chapter)} chapter={chapter} />)}
+                {!!selectedID && <div className="stack">
+                  <div><Button onClick={() => setParams({})}>收起依据 #{selectedID}</Button></div>
+                  {selected ? <ReviewItem note={selected} reload={reload} /> : <span className="muted">该来源已不可用</span>}
+                </div>}
+                {topicFilter && !chapters?.length && <div className="muted">没有匹配的主题，试试其他关键词。</div>}
+                {!!chapters?.length && <>
+                  {!view && <strong>{filter === "library" ? "跨周知识体系" : "近期更新"}</strong>}
+                  {chapters.map(chapter => <StudyChapter key={JSON.stringify(chapter)} chapter={chapter} notes={data.page!.notes} reload={reload} />)}
                 </>}
                 {!data.page.notes.length && <div className="muted">{filter === "week" ? "这周还没有新增或纠正的经验。" : "这里暂时没有经验。"}</div>}
                 {data.page.chapters?.length && data.page.notes.length ? (

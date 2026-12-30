@@ -23,7 +23,7 @@ describe("个人回顾", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       items: [], total: 0, available: true, bound: false, channel: "feishu",
     }))));
-    render(<MemoryRouter initialEntries={["/history?review=1"]}><History /></MemoryRouter>);
+    render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={["/history?review=1"]}><History /></MemoryRouter>);
     expect(await screen.findByLabelText("绑定码")).toBeInTheDocument();
     fireEvent.click(screen.getByText("收起回顾"));
     expect(screen.queryByLabelText("绑定码")).toBeNull();
@@ -35,7 +35,8 @@ describe("个人回顾", () => {
       page: { notes: [lesson], chapters: [{ title: "容量够为什么排队？", principle: "区分总量与单机余量",
         branches: [{ sources: [42, 45], signal: "单机不足", reason: "不能跨机", check: "看单机余量" }],
         exercises: [1, 2, 3].map(i => ({ question: "情景" + i, answer: "推理" + i })) }] } });
-    expect(await screen.findByText("#42、#45")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "#42" })).toBeInTheDocument();
+    expect(screen.getByText("#45")).toBeInTheDocument();
     fireEvent.click(screen.getByText("知识体系"));
     expect(await screen.findByText("跨周知识体系")).toBeInTheDocument();
     expect(screen.queryByText("情景1")).toBeNull();
@@ -46,7 +47,7 @@ describe("个人回顾", () => {
     const code = await screen.findByLabelText("绑定码");
     expect(code).toHaveAttribute("type", "password");
     fireEvent.change(code, { target: { value: "temporary" } });
-    await act(async () => { fireEvent.click(screen.getByText("绑定本人私聊")); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "绑定本人私聊" })); });
     expect(fetcher).toHaveBeenCalledWith("/admin/api/v1/learning/bind", expect.objectContaining({
       method: "POST", body: JSON.stringify({ code: "temporary" }),
     }));

@@ -11,6 +11,8 @@ import { Tasks, TaskDetail } from "./pages/Tasks";
 import { Audits } from "./pages/Audits";
 import { Cases } from "./pages/Cases";
 import { CaseDetail } from "./pages/CaseDetail";
+import { Learning } from "./pages/Learning";
+import { Search } from "./pages/Search";
 import { Workbench } from "./pages/Workbench";
 import { Reports } from "./pages/Reports";
 import { CaseReport } from "./pages/CaseReport";
@@ -25,8 +27,11 @@ export function App() {
           <HashRouter>
             <Routes>
               <Route element={<AppShell />}>
-                <Route path="/" element={<Workbench />} />
-                <Route path="/workbench" element={<Navigate to="/" replace />} />
+                <Route path="/" element={<Learning view="week" />} />
+                <Route path="/knowledge" element={<Learning view="library" />} />
+                <Route path="/favorites" element={<Learning view="favorites" />} />
+                <Route path="/search" element={<Search />} />
+                <Route path="/workbench" element={<Workbench />} />
                 <Route path="/cases" element={<Cases />} />
                 <Route path="/cases/:id" element={<CaseDetail />} />
                 <Route path="/cases/:id/report" element={<CaseReport />} />

@@ -13,7 +13,7 @@ export function Workbench() {
 
   return (
     <div className="stack">
-      <PageHeader title="工作台" description="先处理未闭环案件和等待人工的项，再写处置报告。" />
+      <PageHeader title="案件概览" description="先处理未闭环案件和等待人工的项，再写处置报告。" />
       <div className="grid grid-4">
         <Summary label="处理中案件" value={open.data?.total ?? "—"} to="/cases" />
         <Summary label="等待人工" value={waiting.data?.total ?? "—"} to="/cases" />
